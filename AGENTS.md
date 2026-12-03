@@ -199,7 +199,7 @@ Build: autotools (`configure.ac`, `Makefile`, `config.make.in`); `make` builds `
 
 - `compat/` — portability shims (utf8proc, hashtab, wordexp, …), vendored.
 - `test/` — shell-based snapshot tests by view (`test/diff/`, `test/main/`, …); harness in
-  `test/tools/libtest.sh`; see `test/API.adoc`. Run one with e.g. `test/diff/diff-test`.
+  `test/tools/libtest.sh`; see `test/API.adoc`. Run one under a pty with e.g. `make test/diff/diff-stat-test`; see `ai-notes/Building and testing tig.md`.
 - `doc/` — asciidoc manual + man pages (`tigrc.5.adoc` documents all options);
   `doc/slop/syntax-highlighting-plan.md` is the active plan for VS Code-fidelity syntax
   highlighting in diff views (truecolor + SGR decoder + shiki filter daemon).
