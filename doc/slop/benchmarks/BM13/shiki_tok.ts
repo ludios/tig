@@ -96,4 +96,5 @@ for (const [lang, path, out_name] of rows) {
 	await writeFile(`${outdir}/${out_name}.jsonl`, out.join("\n") + "\n");
 }
 await writeFile(`${outdir}/summary.tsv`, summary.join("\n") + "\n");
-console.error(`rss_mb=${(process.memoryUsage().rss / 1048576).toFixed(0)}`);
+// Peak resident set size, as the VmHWM that the Rust tools print.
+console.error(`peak_rss_kb=${process.resourceUsage().maxRSS}`);

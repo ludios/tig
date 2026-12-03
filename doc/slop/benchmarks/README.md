@@ -62,3 +62,11 @@ runners never touch an interactive tig session's daemon.
   without the compile cache), `results/` from xclank and zclank.  Verdict:
   no flag speeds up tokenization; a compile-cache bootstrap cuts daemon
   startup ~25 %.  Details in `BM12/README.md`.
+- `BM13/` — Rust TextMate tokenizers against shiki (added 2026-12-03):
+  `corpus.ts` (a list of files per language), `dump.ts` (shiki's loaded
+  grammars and the daemon's theme as JSON), `shiki_tok.ts`, `irosashi/`,
+  `ferriki/` (the tokenizers; each writes every line's colour runs),
+  `compare.py`, `results/` from aclank.  Verdict: irosashi differs on 175
+  of 484k lines and loses on giant files; ferriki gives shiki's colours on
+  every line and is 2.7 to 3.9 times as fast.  Details in
+  `BM13/README.md`.

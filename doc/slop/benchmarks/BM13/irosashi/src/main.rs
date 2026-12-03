@@ -45,6 +45,19 @@ fn main() {
     for row in fs::read_to_string(list).unwrap().lines() {
         let cols: Vec<&str> = row.split('\t').collect();
         let (lang, path, out_name) = (cols[0], cols[1], cols[2]);
+        let bytes = fs::read(path).unwrap();
+        let text = String::from_utf8(bytes).unwrap();
+        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+        let mut lines: Vec<&str> = text.split('\n').collect();
+        if lines.last() == Some(&"") {
+            lines.pop();
+        }
+        let mut out = String::new();
+        let mut diagnostics = 0;
+        let keep = env::var_os("KEEP").is_some();
+        let mut kept = Vec::new();
+        let begin = Instant::now();
+        // Inside the timer: the first call for a language builds its session.
         if !sessions.contains_key(lang) {
             match hl.session(lang) {
                 Ok(s) => sessions.insert(lang.to_owned(), s),
@@ -55,19 +68,7 @@ fn main() {
             };
         }
         let session = sessions.get_mut(lang).unwrap();
-        let bytes = fs::read(path).unwrap();
-        let text = String::from_utf8(bytes).unwrap();
-        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-        let mut lines: Vec<&str> = text.split('\n').collect();
-        if lines.last() == Some(&"") {
-            lines.pop();
-        }
-        let mut out = String::new();
         let mut state = session.initial_state();
-        let mut diagnostics = 0;
-        let keep = env::var_os("KEEP").is_some();
-        let mut kept = Vec::new();
-        let begin = Instant::now();
         for (index, raw) in lines.iter().enumerate() {
             let line = raw.trim_end_matches('\r');
             if line.len() >= MAX_LINE_CHARS && line.encode_utf16().count() >= MAX_LINE_CHARS {

@@ -3,11 +3,13 @@
 // languages of LIST (and the vendored grammars), and
 // ASSETS/themes/one-monokai.json, the daemon's theme with its override.
 // Usage: node dump.ts LIST ASSETS
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { FILTER, import_from_filter } from "./from_filter.ts";
 
 const [list_path, assets] = process.argv.slice(2);
 const { bundledLanguages } = await import_from_filter("shiki");
+// Grammars left from another list would add their injections.
+await rm(`${assets}/grammars`, { recursive: true, force: true });
 await mkdir(`${assets}/grammars`, { recursive: true });
 await mkdir(`${assets}/themes`, { recursive: true });
 

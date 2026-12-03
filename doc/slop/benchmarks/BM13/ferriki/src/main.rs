@@ -92,13 +92,6 @@ fn main() {
     for row in fs::read_to_string(list).unwrap().lines() {
         let cols: Vec<&str> = row.split('\t').collect();
         let (lang, path, out_name) = (cols[0], cols[1], cols[2]);
-        let grammar = registry
-            .grammar_for_scope_name(
-                &scope_of[lang],
-                GrammarConfiguration::default().with_regex_mode(mode),
-            )
-            .unwrap()
-            .unwrap();
         let text = String::from_utf8(fs::read(path).unwrap()).unwrap();
         let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
         let mut lines: Vec<&str> = text.split('\n').collect();
@@ -110,6 +103,14 @@ fn main() {
         let mut kept = Vec::new();
         let mut flagged = 0;
         let begin = Instant::now();
+        // Inside the timer: the first call for a language compiles its rules.
+        let grammar = registry
+            .grammar_for_scope_name(
+                &scope_of[lang],
+                GrammarConfiguration::default().with_regex_mode(mode),
+            )
+            .unwrap()
+            .unwrap();
         for raw in &lines {
             let line = raw.trim_end_matches('\r');
             if line.len() >= MAX_LINE_CHARS && line.encode_utf16().count() >= MAX_LINE_CHARS {
