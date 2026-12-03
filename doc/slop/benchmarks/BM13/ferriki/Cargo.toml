@@ -1,0 +1,12 @@
+[package]
+name = "fer_tok"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# 1.4.1 plus 2 commits.
+ferriki-textmate = { git = "https://github.com/sebastian-software/ferriki", rev = "d9e5f5c26b663396b25a5931bcb1853fdb48f443" }
+serde_json = "1"
+
+[workspace]

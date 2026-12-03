@@ -1,0 +1,12 @@
+[package]
+name = "iro_tok"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# 0.3.2 plus the bump to ferroni 2.9.1.
+irosashi = { git = "https://github.com/frostybee/irosashi", rev = "d04f4582d4a7beabff150cd3c4d0919a02a068e4", default-features = false }
+serde_json = "1"
+
+[workspace]
