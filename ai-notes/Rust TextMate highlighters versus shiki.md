@@ -69,9 +69,10 @@ taken for "no match".
 
 - **irosashi** 0.3.2 (github.com/frostybee/irosashi), also on ferroni: 2.9× as fast as shiki
   on the corpus, but it takes 1.8× as long on `extension.js`, and 4.9 GB to keep a state per
-  line of the giant files; it has two tokenizer bugs (Swift in 25 of 40 files; an HTML injection), `#000000`
-  for a theme without `editor.foreground` (One Monokai; shiki and VS Code use `#bbbbbb` for
-  a dark theme), and it doesn't have a time limit per line. One author, three months old.
+  line of the giant files. It has two tokenizer bugs (Swift in 25 of 40 files; an HTML
+  injection), gives `#000000` to a theme without `editor.foreground` (One Monokai; shiki and
+  VS Code use `#bbbbbb` for a dark theme), and doesn't have a time limit per line. One
+  author, three months old.
 - **giallo** 0.6.0 (github.com/getzola/giallo; read, not run): it uses `fancy-regex` now, and
   doesn't call C Oniguruma (its README still says that it does). Its line tokenizer is
   private, and its state is a `Vec` of frames without an equality test. EUPL-1.2.
