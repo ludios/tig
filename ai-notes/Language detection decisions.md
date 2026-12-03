@@ -1,6 +1,6 @@
 # Language detection decisions
 
-`detect_lang()` in `tools/tig-syntax-filter/src/lang_map.ts` follows VS Code (`languagesAssociations.ts` and `languagesRegistry.ts` in `~/cloned/vscode`), quirks included, except where this note says otherwise. On 2026-11-26 a report called several behaviours regressions; each one was VS Code's own behaviour.
+`detect_lang()` in `tools/tig-syntax-filter/src/lang_map.ts` follows VS Code (`languagesAssociations.ts` and `languagesRegistry.ts` in `~/cloned/vscode`), quirks included. The comments on `extra_langs` mark every deliberate difference; this note records the decisions of late November 2026 and their reasons. On 2026-11-26 a report called several behaviours regressions; each one was VS Code's own behaviour.
 
 Kept as in VS Code:
 
@@ -10,22 +10,21 @@ Kept as in VS Code:
 
 Changed:
 
-- `.nu` is nushell, by its extension only (9 files). Be wary of adding `^#!.*\bX\b` first-line patterns to `extra_langs`: they are tried before VS Code's, so `\bnu\b` would claim `#!/home/nu/venv/bin/python`.
-- `dockerfile*.dockerignore` and `containerfile*.dockerignore` are ini, through longer patterns (2 files).
-- `first_line_regex()` anchors every alternative (`^(?:...)`), while VS Code anchors only the first. Raku's shebang therefore lives in `extra_langs`. No real file changed.
-- `shebang_program()` (`src/shebang.ts`) matches the shebangs in `extra_langs`. The user chose this tokenizer over a wider regex. It walks env's words as getopt would (short and long options, operands, `--`, `-`, assignments, `-S`, quotes), and busybox's too. The regex it replaced backtracked exponentially (20 copies of `-u=x` took 115 ms), so never put overlapping alternatives inside `(...)*` in a first-line pattern. Only one real file changed: the kernel's `check-sysctl-docs`, now awk.
+- Nushell is detected by the `.nu` extension (9 files) and by an interpreter named `nu` in a shebang line (through `interpreter: /nu/`, which `shebang_program()` checks). For a shebang, use `interpreter`, not a `^#!.*\bX\b` first-line pattern: first-line patterns in `extra_langs` are tried before VS Code's, so `\bnu\b` would claim `#!/home/nu/venv/bin/python`.
+- Docker's and Podman's ignore files for a particular Dockerfile or Containerfile (`dockerfile*.dockerignore`, `containerfile*.containerignore` and the two mixed forms) are ini, through patterns that are longer than VS Code's.
+- `first_line_regex()` anchors every alternative (`^(?:...)`), while VS Code anchors only the first. Raku's shebang therefore lives in `extra_langs`. The survey didn't find a file that changed language.
+- The `interpreter` of an `extra_langs` entry is matched against the program that `shebang_program()` (`src/shebang.ts`) finds in a shebang line. The user chose this tokenizer over a wider regex. It walks env's words roughly as env would (short and long options, operands, `--`, `-`, assignments, `-S`, quotes), and it takes the program after `busybox` as busybox would. The regex that it replaced backtracked exponentially (20 copies of `-u=x` took 115 ms), so never put overlapping alternatives inside `(...)*` in a first-line pattern. Matching interpreters (f5f22e2b1577) changed one real file, the kernel's `check-sysctl-docs`, to awk; the tokenizer (3dfd41a9e1d8) didn't change any.
 
 Declined:
 
 - Parsing nix-shell's `-i`: it would fix 2 files.
-- An indented `<svg` or `my class` on the first line. VS Code matches these unanchored, and allowing `^\s*` would also accept `  #!/bin/sh`.
-- `Jenkinsfile*.containerignore` as groovy. `*.dockerignore` (14 characters) loses to VS Code's `containerfile.*` (15), so a general fix needs a Containerfile glob, and no real file has such a name.
+- Allowing indentation before a first-line `<svg` or `my class`. VS Code matches these unanchored, but allowing `^\s*` would also accept `  #!/bin/sh`.
+- Making `Jenkinsfile*.containerignore` ini. VS Code's pattern `jenkinsfile*` makes it groovy, and tig keeps that; the survey didn't find a file with such a name.
 
 ## Surveying ~/code for a rule change
 
 Data beat intuition here: the report claimed that nix-shell scripts were mostly Python, which was wrong for this nixpkgs checkout.
 
 1. Find the repositories with `find ~/code -maxdepth 4 -name .git`.
-2. Dump each repository's `git ls-files` to a JSONL file once, with the first line of every file that no path rule decides or that a pattern matched (about 35 s for 1.1M files).
-3. Copy the old `lang_map.ts` and `vscode_langs.ts` aside.
-4. Diff the old and the new `detect_lang()` over the JSONL file.
+2. Once, dump each repository's `git ls-files -z`, with the first line of every file, to a JSONL file.
+3. Run the old and the new `detect_lang()` over the JSONL file, each from a `git worktree` of its own commit (copying only `lang_map.ts` aside would make both use the new `shebang.ts` and `lang_association.ts`), and diff the results.
