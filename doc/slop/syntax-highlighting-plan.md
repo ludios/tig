@@ -49,7 +49,9 @@ something essential:
 - **Rust**: the mature option is syntect (what bat/delta use), but it interprets
   *Sublime* syntax definitions, not VS Code's grammar files, and needs themes converted
   out of VS Code JSON — token boundaries and colors drift from what VS Code shows.
-  There is no maintained Rust port of vscode-textmate.
+  (This plan knew of no maintained Rust port of vscode-textmate.  Several
+  exist now; they were measured on 2026-12-03, see
+  `ai-notes/Rust TextMate highlighters versus shiki.md`.)
 - **C**: would mean hand-porting the TextMate grammar engine + embedding Oniguruma and
   a JSON grammar loader — months of work to reimplement, then permanently chase, a
   well-maintained upstream. Rejected on maintenance cost.

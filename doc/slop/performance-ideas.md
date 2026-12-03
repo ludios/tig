@@ -880,7 +880,10 @@ fake daemon is ready to become the CI regression test for A0.
    directions.  Measured: cross-connection latency during a budget burn
    485 ms → 55 ms; a never-reading client's accepted input 32 MB → 8.4 MB.
    A3 (workers) not needed for responsiveness; remains a throughput-only
-   option.
+   option.  (Exception found 2026-12-03: one line whose single regex
+   search takes seconds blocks the event loop, because yields and the
+   500 ms line limit happen only between searches; see
+   `doc/slop/benchmarks/BM13/README.md`, "The long line".)
 6. **D1 prefetch — DONE (2026-08-10; D0 skipped by decision)** — two
    commits ahead of the selection, debounced, cancellable, memoized.
    Measured ~6× on prefetched navigation (115 ms vs 692 ms cold).
