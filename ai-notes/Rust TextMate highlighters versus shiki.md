@@ -1,72 +1,73 @@
 # Rust TextMate highlighters versus shiki
 
-Checked on 2026-12-03: should `tools/tig-syntax-filter` drop shiki for irosashi, giallo,
-oxlight or Pierre's Highlights? **No.** Don't propose it again without new numbers.
+Checked on 2026-12-03: should `tools/tig-syntax-filter` drop shiki for another highlighter?
+Measurements, method and harness: `doc/slop/benchmarks/BM13/README.md`.
 
-## irosashi 0.3.2 (d04f4582d4a7) on ferroni 2.9.1, measured
+- **ferriki** (`ferriki-textmate` crate, github.com/sebastian-software/ferriki): the one
+  real candidate. Not adopted yet; see below.
+- **irosashi, giallo, oxlight, Pierre's Highlights**: no. Don't propose them again without
+  new numbers.
 
-Both engines got the same inputs: the grammars that shiki 4.6.0 loads, the vendored Template
-Toolkit grammars, and One Monokai with the daemon's comment override. The shiki side ran
-`tokenizeLine2()` as `src/highlight.ts` does. Timings are from `aclank` while it was idle.
+## ferriki
 
-- **Colours**: equal on 483,847 of 484,022 lines (2,640 files, 91 languages, sampled from
-  the repositories in `~/code` and `~/cloned`). The other 175 lines come from two irosashi bugs:
-  - Swift, 167 lines in 25 of 40 files. `handle_begin_rule()` in `tokenizer/line.rs` stores the
-    end of the begin match as the pushed frame's `\G` anchor. vscode-textmate stores the anchor
-    that was current before the push, and restores it when the frame pops. So `class A: B {`
-    doesn't close its inheritance clause.
-  - HTML, 8 lines in 1 file: with the Vue grammars loaded, `vue-directives` is not injected
-    inside `<math>` elements (an injection selector with several comma-separated groups).
-- **Theme**: a theme without `editor.foreground` (One Monokai) gets `#000000` as its default
-  foreground; shiki and VS Code use `#bbbbbb` for a dark theme. The comparison set the key.
-- **Speed, ordinary files**: 4.80 s against shiki's 14.26 s for the corpus (3.0×; per
-  language from 0.9× for C# to 10.8× for Handlebars).
-- **Speed, giant bundled JS** (`claude-code-size-analysis/code-history`): slower.
-  `extension.js` 11.8 s against 6.5 s; `webview/index.js` 5.6 s against 3.5 s. 58% of
-  irosashi's time is theme matching: it resolves every new scope stack (up to 811 scopes deep
-  here) against all theme rules, where vscode-textmate derives a pushed scope's style from its
-  parent's. ferroni itself takes 24% (about 2.8 s; Oniguruma WASM takes about 4.8 s in shiki).
-- **Memory for a state per line** (what the daemon's line-start cache keeps): the process
-  grows to 4.9 GB for the two files, against shiki's 0.41 GB. irosashi's `StateStack` is a flat
-  `Arc<[StackFrame]>` copied whenever the stack changes; vscode-textmate's states share their
-  parent frames. Without kept states: 55 MB against 376 MB.
-- **Limits**: irosashi has a maximum line length but doesn't have a time limit per line, and
-  doesn't set ferroni's regex limits.
-- **Maturity**: one author, 63 commits since 2026-09-12. Its "234 of 234 grammars" claim
-  rests on one sample file per grammar under two GitHub themes.
+A port of vscode-textmate to Rust on the ferroni regex engine (a Rust port of Oniguruma, by
+the same author). Its API is vscode-textmate's: `SyncRegistry`, `Grammar::tokenize_line2()`
+returning UTF-16 offsets with packed metadata and a `stopped_early` flag,
+`StateStack::equals()`, a colour map. So `tools/tig-syntax-filter/src/highlight.ts` maps onto
+it call for call.
 
-## A long line stalls shiki for seconds; ferroni doesn't
+Measured against the daemon's shiki path with the same grammars and theme:
+
+- The same colours on all 484,022 lines of 2,640 files in 91 languages (Template Toolkit
+  included), and on the 267,980 lines of the two giant bundled JavaScript files.
+- 2.8× as fast on the corpus, 3.5× and 3.9× on the giant files (1.84 s against 6.5 s for
+  `extension.js`).
+- Keeping the state after every line of the giant files costs it 17 MB (146 MB in all;
+  shiki 412 MB): its states share parent frames, like vscode-textmate's.
+- The TypeScript line that stalls shiki for 5.4 s (next section) takes it 9 ms.
+- `ferriki-textmate` has no `unsafe`. ferroni has some, mostly in its C-style API.
+
+Not known yet:
+
+- Whether resuming from saved states, and copying states between the sides of a diff, agree
+  with shiki. BM13 runs each file once from its first line.
+- Languages outside the corpus. irosashi rewrites `[^\x00-\xff]` because ferroni rejects it
+  (`crates/irosashi/src/regex/rewrite.rs`); shiki's `ahk2` grammar has that pattern, and
+  `ahk2` was not in the corpus.
+- Memory with many grammars loaded: 1.48 GB after all 91 languages (654 MB with
+  `RegexMode::Off`, which is faster on the corpus and slower on the giant files).
+- Its time limit, like vscode-textmate's, is checked only when a scanner search returns.
+  ferroni has search limits (retries, time) that could bound a search; nobody has tried them
+  under ferriki.
+- How to reach it from the daemon. Its npm package `@ferriki/core` looked HTML-oriented
+  (seen in its file list only). The crate would need a small native addon for the TypeScript
+  daemon, or the daemon rewritten in Rust (3.8k lines plus tests); either needs Rust in the
+  Nix package. `Grammar` is an `Rc`, so one thread.
+- Maintenance: one author wrote 469 of its 517 commits since 2026-03-09, with AI assistance
+  (41 commits by "Claude"). The engine would no longer be the Oniguruma that VS Code runs.
+
+## A long line stalls shiki for seconds
 
 A TypeScript line `const s = "x…x";` with 19,000 x's takes shiki 5.4 s, although
-`LINE_TIME_LIMIT_MS` is 500: vscode-textmate checks the limit between regex searches, and here
-one Oniguruma search takes the whole time. ferroni needs 8 ms for the same line.
+`LINE_TIME_LIMIT_MS` is 500: vscode-textmate checks the limit only when a scanner search
+returns, and here one Oniguruma search takes nearly all the time. The daemon's event loop is
+blocked meanwhile, for every client. `doc/slop/performance-ideas.md` says that workers (A3)
+are not needed for responsiveness; this case is the exception. Not fixed.
 
-## The other candidates (read, not run)
+## Why not the others
 
-- **giallo** 0.6.0 uses `fancy-regex`, not C Oniguruma (its README is stale). Its line
-  tokenizer is private, and its state is a `Vec` of frames without equality. EUPL-1.2.
-- **oxlight** calls C Oniguruma natively (`onig` crate), exposes whole-document calls only,
-  and skips empty lines (`test/empty_lines.test.ts` shows why that is wrong). Apache-2.0,
-  one week old.
-- **Pierre's Highlights**: hand-written lexers, Zed-style theme keys, can't load TextMate
-  grammars. 63–92% colour agreement with shiki in hunk's test.
-
-## Untried idea
-
-ferroni as the regex engine beneath shiki's tokenizer (shiki's `engine` option takes a custom
-scanner; ferroni has a multi-pattern scanner with UTF-16 positions). That would keep the
-tokenizer, the theme matching and the state cache. From the numbers above, expect less than
-1.5× on the giant JS files and more on ordinary files; it would also fix the long-line stall.
-It needs a native addon or a WASM build of ferroni, and its packaging in Nix.
-
-## Redoing the comparison
-
-The harness was left in `/tmp/iro-eval` on `xclank` and `aclank` and will not survive.
-It is small: a node script that writes shiki's loaded grammars as JSON, a node tokenizer and a
-Rust tokenizer that each write `[utf16_start, colour, font_style]` runs per line, and a script
-that compares them per character outside whitespace. Traps:
-
-- Register in irosashi only the grammars that shiki has loaded. Registering all of shiki's
-  grammars adds injections (`es-tag-html` into TypeScript) that shiki doesn't apply.
-- Build with a Rust of 1.94 or later (`aclank` has 1.85; the binary built on `xclank` runs there).
-- `xclank` under load 20–50 distorts the ratio; use `aclank`.
+- **irosashi** 0.3.2 (github.com/frostybee/irosashi), also on ferroni: 3.0× as fast as shiki
+  on the corpus, but 1.8× slower on `extension.js`, 4.9 GB to keep a state per line of the
+  giant files, two tokenizer bugs (Swift in 25 of 40 files; an HTML injection), `#000000`
+  for a theme without `editor.foreground` (One Monokai; shiki and VS Code use `#bbbbbb` for
+  a dark theme), and it doesn't have a time limit per line. One author, three months old.
+- **giallo** 0.6.0 (github.com/getzola/giallo; read, not run): it uses `fancy-regex` now, and
+  doesn't call C Oniguruma (its README still says so). Its line tokenizer is private, and
+  its state is a `Vec` of frames without an equality test.
+- **oxlight** 0.1.0 (github.com/oxmark/oxlight; read, not run): calls C Oniguruma natively
+  (`onig` crate), exposes only whole-document calls, and skips empty lines, which
+  `tools/tig-syntax-filter/test/empty_lines.test.ts` shows to be wrong. Apache-2.0.
+- **Pierre's Highlights** (pierre.computer; not run): hand-written lexers and Zed-style
+  theme keys; it can't load TextMate grammars. In the hunk diff viewer's trial
+  (github.com/modem-dev/hunk/pull/1360), 63–92% of the visible characters got the colour
+  that shiki gave them.
