@@ -7,13 +7,13 @@ Checked on 2026-12-03: should `tools/tig-syntax-filter` drop shiki for another h
 
 ## ferriki
 
-A port of vscode-textmate to Rust on the ferroni regex engine (a Rust port of Oniguruma, by the same author). Its API is vscode-textmate's: `SyncRegistry`, `Grammar::tokenize_line2()` returning UTF-16 offsets with packed metadata and a `stopped_early` flag, `StateStack::equals()`, a colour map. Those are the calls that `tools/tig-syntax-filter/src/highlight.ts` makes on shiki; the registration of grammars, injections and the theme differs (see `doc/slop/benchmarks/BM13/ferriki/src/main.rs`).
+A port of vscode-textmate to Rust on the ferroni regex engine (a Rust port of Oniguruma, by the same author). Its API is vscode-textmate's: `SyncRegistry`, `Grammar::tokenize_line2()` returning UTF-16 offsets with packed metadata and a `stopped_early` flag, `StateStack::equals()`, a colour map. Its `tokenize_line2()`, `StateStack::equals()` and colour map match the calls that `tools/tig-syntax-filter/src/highlight.ts` makes on shiki (`tokenizeLine2()`, `StateStack.equals()`, the theme's `colorMap`); the registration of grammars, injections and the theme differs (see `doc/slop/benchmarks/BM13/ferriki/src/main.rs`).
 
 Measured against the daemon's shiki path with the same grammars and theme:
 
-- The same colours on all 484,022 lines of 2,640 files in 91 languages (Template Toolkit included), and on the 267,980 lines of the two giant bundled JavaScript files.
+- The same colours on all 484,022 lines of 2,640 files in 91 languages (Template Toolkit included), and on the 267,980 lines of the two giant bundled JavaScript files, except the lines of 20,000 or more UTF-16 units, which neither tokenizes.
 - 2.7× as fast on the corpus, 3.5× and 3.9× on the giant files (1.86 s against 6.6 s for `extension.js`).
-- Keeping the state after every line of the giant files costs it 16 MB (119 MB in all; shiki 426 MB): its states share parent frames, like vscode-textmate's.
+- Keeping the state after every line of the giant files raised its peak RSS by 16 MB, from 103 MB to 119 MB (shiki's: from 387 MB to 426 MB): its states share parent frames, like vscode-textmate's.
 - The TypeScript line that stalls shiki for 5.5 s (next section) takes it 9 ms.
 - `ferriki-textmate` doesn't use `unsafe`. ferroni does, mostly in its C-style API.
 
@@ -28,7 +28,7 @@ Not known yet:
 
 ## A long line stalls shiki for seconds
 
-A TypeScript line `const s = "x…x";` with 19,000 x's takes shiki 5.5 s, although `LINE_TIME_LIMIT_MS` is 500: vscode-textmate looks at the clock only between scanner searches, and here one Oniguruma search takes nearly all the time. The daemon's event loop is blocked meanwhile, for every client. `doc/slop/performance-ideas.md` says that workers (A3) are not needed for responsiveness; this case is the exception. Not fixed.
+A TypeScript line `const s = "x…x";` with 19,000 x's takes shiki 5.5 s, although `LINE_TIME_LIMIT_MS` is 500: vscode-textmate looks at the clock only between scanner searches, and here one Oniguruma search takes nearly all the time. The daemon's event loop is blocked meanwhile, for every client. `doc/slop/performance-ideas.md` records this as the exception to its finding that workers (A3) are not needed for responsiveness. Not fixed.
 
 A smaller change than ferriki that might fix it, untried: ferroni as the regex engine beneath shiki's own tokenizer (shiki's `engine` option takes a custom scanner; ferroni has a multi-pattern scanner with UTF-16 positions). It keeps the tokenizer, the theme matching and the state cache, and needs a native addon or a WASM build of ferroni. Its gain is unknown: the calls cross a boundary per search, and a ferroni limit that stops a search must not be taken for "no match".
 
