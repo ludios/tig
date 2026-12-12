@@ -396,7 +396,10 @@ test_case wrap-goto-line \
 	--tigrc="$tigrc" \
 	--args='show' \
 	--script=':22
+:save-view wrap-goto-line.view
 :!echo %(text)' \
+	--after='grep "^Position" "$HOME/wrap-goto-line.view" > "$HOME/wrap-goto-line.position"' \
+	--assert-equals='wrap-goto-line.position=Position: offset=16 column=0 lineno=27' \
 	<<EOT
         }
  
@@ -455,6 +458,43 @@ index ad2a8e0..eff3a17 100644
  
  
 [diff] Changes to 'src/a-directory-with-a-lon 100%
+EOT
+
+# "^" doesn't match where a line is broken: the second row of the line
+# "diff --git" begins with "main.c", and the selection stays on the first
+# line of the view.  (A script can't type "^", hence the binding.)
+test_case wrap-search-anchor \
+	--tigrc="$tigrc
+bind diff Z :/^main" \
+	--args='show' \
+	--script='Z
+:save-view wrap-search-anchor.view' \
+	--after='grep "^Position" "$HOME/wrap-search-anchor.view" > "$HOME/wrap-search-anchor.position"' \
+	--assert-equals='wrap-search-anchor.position=Position: offset=0 column=0 lineno=0' \
+	<<EOT
+commit f77d4854056c2fae2bedd70de146ae08330d6b4c
+Refs: [master]
+Author:     Committer <c.ommitter@example.net>
+AuthorDate: Sun Feb 22 11:53:40 2009 +0000
+Commit:     Committer <c.ommitter@example.net>
+CommitDate: Sun Feb 22 11:53:40 2009 +0000
+ 
+    Second commit with a subject that is long
+↪enough to need wrapping in a narrow view
+---
+ src/a-directory-with-a-long-name/main.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+ 
+diff --git a/src/a-directory-with-a-long-name/
+↪main.c b/src/a-directory-with-a-long-name/main.c
+index ad2a8e0..eff3a17 100644
+--- a/src/a-directory-with-a-long-name/main.c
++++ b/src/a-directory-with-a-long-name/main.c
+@@ -1,6 +1,6 @@
+ int main(void) {
+        if (ready) {
+-               return compute_total(items,
+[diff] f77d4854056c2fae2bedd70de146ae08330d6b4 70%
 EOT
 
 # A match that begins in one row and ends in the next is found at the

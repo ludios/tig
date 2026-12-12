@@ -1189,30 +1189,34 @@ grep_refs(struct view *view, struct view_column *column, const struct ref *ref)
 	return false;
 }
 
-/* Whether the search of `view` matches at `line`, which is the first row of
- * a wrapped line with the text of `box`.  That row holds the text of the
- * whole line, but stands for the piece that it draws: a match in the piece
- * of a later row is found at that row.  A match that no row shows whole is
- * found here. */
+/* Whether the search of `view` matches at `line`, a row of a wrapped line
+ * that has the text of `box`.  The row stands for the piece of the line
+ * that it draws: a match is found at the row that shows all of it, and "^"
+ * and "$" don't match where the line is broken.  The first row holds the
+ * text of the whole line, and also stands for a match that begins on one row
+ * and ends on another, if the search doesn't match within any later row. */
 static bool
-grep_wrapped_line(struct view *view, struct line *line, const struct box *box)
+grep_wrapped_row(struct view *view, struct line *line, const struct box *box)
 {
-	char *shown = strndup(box->text, box->wrap_at);
-	const char *text[] = { shown, NULL };
-	bool matched = shown && grep_text(view, text);
+	bool last = !view_has_line(view, line + 1) || !line[1].wrapped;
+	int eflags = (line->wrapped ? REG_NOTBOL : 0) | (last ? 0 : REG_NOTEOL);
+	/* What the row draws: for the first row, a part of the text. */
+	char *shown = box->wrap_at ? strndup(box->text, box->wrap_at) : NULL;
+	const char *piece = box->wrap_at ? shown : box->text;
+	bool matched = piece && *piece && !regexec(view->regex, piece, 0, NULL, eflags);
 	struct line *row;
 
 	free(shown);
-	if (matched) {
-		return true;
+	if (matched || line->wrapped) {
+		return matched;
 	}
 	for (row = line + 1; view_has_line(view, row) && row->wrapped; row++) {
-		if (view_column_grep(view, row)) {
+		if (grep_wrapped_row(view, row, row->data)) {
 			return false;
 		}
 	}
-	text[0] = box->text;
-	return grep_text(view, text);
+
+	return !regexec(view->regex, box->text, 0, NULL, 0);
 }
 
 bool
@@ -1225,8 +1229,9 @@ view_column_grep(struct view *view, struct line *line)
 	if (!ok)
 		return false;
 
-	if (column_data.box && column_data.box->wrap_at)
-		return grep_wrapped_line(view, line, column_data.box);
+	if (column_data.box && (line->wrapped || column_data.box->wrap_at)) {
+		return grep_wrapped_row(view, line, column_data.box);
+	}
 
 	if (column_data.section) {
 		const char *text[] = {
