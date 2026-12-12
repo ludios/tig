@@ -1,0 +1,54 @@
+#!/bin/sh
+#
+# pager-autoscroll draws a line as soon as it is read, before the line is
+# wrapped.  Once the line is wrapped, its first row must not keep the end
+# of the text that was drawn there.
+
+. libtest.sh
+. libgit.sh
+
+export COLUMNS=25
+export LINES=24
+
+tigrc <<EOT
+set wrap-lines = yes
+set pager-autoscroll = yes
+set line-graphics = utf-8
+EOT
+
+steps '
+	:save-display autoscroll.screen
+'
+
+{
+	seq 1 22
+	printf '%s\n' 'short ABCDEFGHIJKLMNOPQRSTUV' 'last'
+} > input
+
+test_tig < input
+
+assert_equals 'autoscroll.screen' <<EOT
+2
+3
+4
+5
+6
+7
+8
+9
+10
+11
+12
+13
+14
+15
+16
+17
+18
+19
+20
+21
+22
+short
+[pager] - line 2 of 2 92%
+EOT

@@ -118,6 +118,7 @@ wrap_line(struct view *view, size_t first, int width)
 			return false;
 		}
 		row->wrapped = 1;
+		row->cleareol = 1;
 		row->lineno = lineno;
 
 		/* The row gets the cells that it has text of, with the first
@@ -187,8 +188,9 @@ wrap_rows(struct view *view, size_t from, int width)
 			changed = true;
 			continue;
 		}
+		/* The row may show something else on the screen by now. */
 		*line = old[i];
-		line->dirty = 1;
+		line->dirty = line->cleareol = 1;
 		box->wrap_at = 0;
 		first = view->lines - 1;
 		if (has_selected && i == selected) {
@@ -234,8 +236,8 @@ wrap_rows(struct view *view, size_t from, int width)
 bool
 wrap_view(struct view *view)
 {
-	/* The rows from this one on were added since the last call, so
-	 * they have not been drawn. */
+	/* The rows from this one on were added since the last call.  When
+	 * only they change, it is enough to draw the dirty rows. */
 	size_t new_rows = view->wrapped_rows;
 	bool changed = false;
 	int width;
