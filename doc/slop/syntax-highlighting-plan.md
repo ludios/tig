@@ -136,7 +136,8 @@ arbitrary Git bytes through JS strings would otherwise break byte preservation).
   global config-visible state — `get_line_type` scans it (`src/line.c:35-45`) and
   `:save-options` serializes every rule (`src/options.c:1418`), so syntax styles
   must NOT be ordinary line rules (see Step 3).
-- **Wrapping bypass**: highlighted lines return through `diff_common_highlight` and
+- **Wrapping bypass** (as of this plan; `src/wrap.c` has replaced it, see
+  `ai-notes/Line wrapping.md`): highlighted lines return through `diff_common_highlight` and
   never reach `pager_common_read`/`pager_wrap_line` (`src/diff.c:386-389`,
   `src/pager.c:110-118`) — so escape-carrying lines do not wrap at all today. With a
   syntax filter, nearly every code line carries escapes; style-aware wrapping would
@@ -315,12 +316,9 @@ Independent, upstreamable on its own (closes jonas/tig#227). No syntax code yet.
   the row tints above it reads as barely-there, so the filter brightens it to
   `#828c9c` (`TOKEN_COLOR_OVERRIDES` in `src/highlight.ts`). The vendored theme
   JSON itself stays a verbatim upstream copy.
-- **Wrapping is excluded from v1** (done since, in `src/wrap.c`; see
-  `ai-notes/Line wrapping.md`): highlighted lines bypass the pager wrap path
-  entirely (see "What tig already has"), so `wrap-lines yes` + syntax filter means
-  lines render unwrapped (truncated/scrollable) exactly like diff-highlight lines
-  do today. Document this; style-aware wrapping (splitting styled cells at
-  display-width boundaries with tabs and wide chars) is future work.
+- **Wrapping was excluded from v1.** It has been done since, in `src/wrap.c`:
+  highlighted lines wrap like any other, and a cell is split where its line
+  breaks. See `ai-notes/Line wrapping.md`.
 - Check interaction with `diff-indicator` (prefix hiding, `src/diff.c:382-384`).
 
 **Exit criteria**
