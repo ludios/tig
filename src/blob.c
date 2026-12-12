@@ -177,7 +177,7 @@ blob_request(struct view *view, enum request request, struct line *line)
 static struct view_ops blob_ops = {
 	"line",
 	argv_env.blob,
-	VIEW_NO_FLAGS | VIEW_REFRESH,
+	VIEW_REFRESH | VIEW_WRAPPABLE,
 	sizeof(struct blob_state),
 	blob_open,
 	blob_read,

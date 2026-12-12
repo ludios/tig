@@ -92,7 +92,7 @@ typedef struct view_column *view_settings;
 	_(truecolor,			enum truecolor,		VIEW_NO_FLAGS) \
 	_(truncation_delimiter,		const char *,		VIEW_NO_FLAGS) \
 	_(vertical_split,		enum vertical_split,	VIEW_RESET_DISPLAY | VIEW_DIFF_LIKE) \
-	_(wrap_lines,			bool,			VIEW_DIFF_LIKE) \
+	_(wrap_lines,			bool,			VIEW_NO_FLAGS) \
 	_(wrap_search,			bool,			VIEW_NO_FLAGS) \
 
 #define DEFINE_OPTION_EXTERNS(name, type, flags) extern type opt_##name;

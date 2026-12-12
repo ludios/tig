@@ -20,16 +20,16 @@ test_tig show
 
 assert_equals 'wrapped.screen' <<EOF
 commit ee912870202200a0b9cf4fd86ba572432
-12d341e
+↪12d341e
 Refs: [master]
-Author:     Jonas Fonseca <jonas.fonseca
-+@gmail.com>
-AuthorDate: Sat Mar 1 17:26:01 2014 -050
-+0
-Commit:     Jonas Fonseca <jonas.fonseca
-+@gmail.com>
-CommitDate: Sat Mar 1 17:26:01 2014 -050
-+0
+Author:     Jonas Fonseca <jonas.
+↪fonseca@gmail.com>
+AuthorDate: Sat Mar 1 17:26:01 2014
+↪-0500
+Commit:     Jonas Fonseca <jonas.
+↪fonseca@gmail.com>
+CommitDate: Sat Mar 1 17:26:01 2014
+↪-0500
 
     WIP: Upgrade to 0.4-SNAPSHOT and DCE
 ---

@@ -315,7 +315,8 @@ Independent, upstreamable on its own (closes jonas/tig#227). No syntax code yet.
   the row tints above it reads as barely-there, so the filter brightens it to
   `#828c9c` (`TOKEN_COLOR_OVERRIDES` in `src/highlight.ts`). The vendored theme
   JSON itself stays a verbatim upstream copy.
-- **Wrapping is excluded from v1**: highlighted lines bypass the pager wrap path
+- **Wrapping is excluded from v1** (done since, in `src/wrap.c`; see
+  `ai-notes/Line wrapping.md`): highlighted lines bypass the pager wrap path
   entirely (see "What tig already has"), so `wrap-lines yes` + syntax filter means
   lines render unwrapped (truncated/scrollable) exactly like diff-highlight lines
   do today. Document this; style-aware wrapping (splitting styled cells at

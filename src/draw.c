@@ -194,11 +194,17 @@ waddnstr_expanded(WINDOW *win, const char *text, int length)
 	}
 }
 
+/* Draw the first `length` bytes of `text` (all of it if -1), with what
+ * lies beyond `overflow_length` + `offset` columns as LINE_OVERFLOW; an
+ * `overflow_length` of 0 turns that off. */
 static bool
-draw_text_overflow(struct view *view, const char *text, enum line_type type,
+draw_text_overflow(struct view *view, const char *text, int length, enum line_type type,
 		   int overflow_length, int offset)
 {
 	bool on = overflow_length > 0;
+
+	if (length == -1)
+		length = strlen(text);
 
 	if (on) {
 		int overflow = overflow_length + offset;
@@ -206,16 +212,17 @@ draw_text_overflow(struct view *view, const char *text, enum line_type type,
 		const char *tmp = text;
 		int text_width = 0;
 		int trimmed = false;
-		size_t len = utf8_length(&tmp, -1, 0, &text_width, max, &trimmed, false, 1);
+		size_t len = utf8_length(&tmp, length, 0, &text_width, max, &trimmed, false, 1);
 
-		if (draw_text_expanded(view, type, text, -1, text_width, max < overflow, view->col))
+		if (draw_text_expanded(view, type, text, length, text_width, max < overflow, view->col))
 			return true;
 
 		text += len;
+		length -= len;
 		type = LINE_OVERFLOW;
 	}
 
-	if (*text && draw_text(view, type, text))
+	if (length > 0 && draw_text_expanded(view, type, text, length, VIEW_MAX_LEN(view), false, view->col))
 		return true;
 
 	return VIEW_MAX_LEN(view) <= 0;
@@ -376,11 +383,27 @@ draw_mode(struct view *view, struct view_column *column, mode_t mode)
 	return draw_field(view, LINE_MODE, str, column->width, ALIGN_LEFT, false);
 }
 
+/* The number of digits that the line-number `column` has room for. */
+static int
+lineno_digits(const struct view_column *column)
+{
+	return MIN(9, MAX(3, column->width));
+}
+
+int
+draw_lineno_width(const struct view_column *column)
+{
+	/* The digits, the separator, and a space. */
+	return column->opt.line_number.display ? lineno_digits(column) + 2 : 0;
+}
+
+/* Draw the line-number `column` for the line with the number `lineno`, or
+ * without a number when `lineno` is 0. */
 static bool
 draw_lineno_custom(struct view *view, struct view_column *column, unsigned int lineno)
 {
 	char number[10];
-	unsigned long digits3 = MIN(9,MAX(3,column->width));
+	unsigned long digits3 = lineno_digits(column);
 	int max = MIN(VIEW_MAX_LEN(view), digits3);
 	char *text = NULL;
 	chtype separator = ACS_VLINE;
@@ -390,7 +413,7 @@ draw_lineno_custom(struct view *view, struct view_column *column, unsigned int l
 	if (!column->opt.line_number.display)
 		return false;
 
-	if (lineno == 1 || (lineno % interval) == 0) {
+	if (lineno == 1 || (lineno && (lineno % interval) == 0)) {
 		static char fmt[] = "%3u";
 
 		fmt[1] = '0' + digits3;
@@ -525,8 +548,15 @@ draw_commit_title(struct view *view, struct view_column *column, enum line_type 
 	if (column->opt.commit_title.refs && refs &&
 	    draw_refs(view, column, refs))
 		return true;
-	return draw_text_overflow(view, commit_title, type,
+	return draw_text_overflow(view, commit_title, -1, type,
 			column->opt.commit_title.overflow, 0);
+}
+
+/* What marks a row as a later row of a wrapped line, in its first column. */
+static const char *
+wrap_marker(void)
+{
+	return opt_line_graphics == GRAPHIC_ASCII ? ">" : "↪";
 }
 
 bool
@@ -574,6 +604,14 @@ view_column_draw(struct view *view, struct line *line, unsigned int lineno)
 			continue;
 
 		case VIEW_COLUMN_LINE_NUMBER:
+			/* Where lines can wrap, number the lines and not
+			 * the rows. */
+			if (view_has_flags(view, VIEW_WRAPPABLE)) {
+				if (draw_lineno_custom(view, column, line->wrapped ? 0 : line->lineno))
+					return true;
+				continue;
+			}
+
 			/* Avoid corrupting line numbers (which actually are search results)
 			 * in grep mode by special-treating that view. */
 			if (draw_lineno(view, column,
@@ -617,9 +655,13 @@ view_column_draw(struct view *view, struct line *line, unsigned int lineno)
 		{
 			enum line_type type = line->type;
 			const char *text = column_data.text;
+			const struct box *box = column_data.box;
+			/* The first row of a wrapped line holds the whole
+			 * line, and draws the part before `wrap_at`. */
+			size_t shown = box && box->wrap_at ? box->wrap_at : SIZE_MAX;
 			size_t indent = 0;
 
-			if (line->wrapped && draw_text(view, LINE_DELIMITER, "+"))
+			if (line->wrapped && draw_text(view, LINE_DELIMITER, wrap_marker()))
 				return true;
 
 			if (line->graph_indent) {
@@ -631,21 +673,23 @@ view_column_draw(struct view *view, struct line *line, unsigned int lineno)
 			}
 
 			if (line->commit_title) {
-				if (draw_text_overflow(view, text, LINE_DEFAULT,
+				int length = shown == SIZE_MAX ? -1 : (int) (shown - MIN(shown, indent));
+
+				if (draw_text_overflow(view, text, length, LINE_DEFAULT,
 						       column->opt.text.commit_title_overflow, 4))
 					return true;
 
-			} else if (column_data.box) {
-				const struct box *box = column_data.box;
+			} else if (box) {
 				const char *text = box->text;
 				unsigned long tab_origin = view->col;
 				size_t i;
 
-				for (i = 0; i < box->cells; i++) {
+				for (i = 0; i < box->cells && shown > 0; i++) {
 					const struct box_cell *cell = &box->cell[i];
-					int length = cell->length;
+					int length = MIN(cell->length, shown);
 					bool eol;
 
+					shown -= length;
 					if (indent) {
 						text += indent;
 						length -= indent;
@@ -745,7 +789,7 @@ draw_view_line(struct view *view, unsigned int lineno)
 	if (selected) {
 		set_view_attr(view, view == display[current_view] ? LINE_CURSOR : LINE_CURSOR_BLUR);
 		line->selected = true;
-		view->ops->select(view, line);
+		view->ops->select(view, line_first_row(line));
 	}
 
 	ok = view->ops->draw(view, line, lineno);
@@ -782,14 +826,7 @@ redraw_view_from(struct view *view, int lineno)
 {
 	assert(0 <= lineno && lineno < view->height);
 
-	if (view->columns && view_column_info_changed(view, false)) {
-		int i;
-
-		view_column_reset(view);
-		for (i = 0; i < view->lines; i++) {
-			view_column_info_update(view, &view->line[i]);
-		}
-	}
+	view_column_info_refresh(view);
 
 	for (; lineno < view->height; lineno++) {
 		if (!draw_view_line(view, lineno))

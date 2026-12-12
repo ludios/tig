@@ -353,6 +353,7 @@ TIG_OBJS = \
 	src/parse.o \
 	src/watch.o \
 	src/pager.o \
+	src/wrap.o \
 	src/log.o \
 	src/reflog.o \
 	src/diff.o \

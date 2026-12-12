@@ -36,6 +36,9 @@ bool PRINTF_LIKE(3, 4) draw_formatted(struct view *view, enum line_type type, co
 bool draw_graphic(struct view *view, enum line_type type, const chtype graphic[], size_t size, bool separator);
 bool draw_field(struct view *view, enum line_type type, const char *text, int width, enum align align, bool trim);
 bool draw_lineno(struct view *view, struct view_column *column, unsigned int lineno, bool add_offset);
+/* The number of columns of the view that the line-number `column` takes up:
+ * 0 when it is not displayed. */
+int draw_lineno_width(const struct view_column *column);
 bool view_column_draw(struct view *view, struct line *line, unsigned int lineno);
 
 void redraw_view(struct view *view);

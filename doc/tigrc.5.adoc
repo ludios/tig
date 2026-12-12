@@ -371,8 +371,12 @@ The following variables can be set:
 
 'wrap-lines' (bool)::
 
-	Wrap long lines. By default, lines are not wrapped.
-	Not compatible with line numbers enabled.
+	Wrap the lines that are too wide for their view, in the diff, stage,
+	log, blob and pager views. A line is broken between words where that
+	is possible, and each row after its first begins with "↪" (">" when
+	'line-graphics' is "ascii"). A wrapped line is still one line: the
+	line-number column numbers it once. By default, lines are not
+	wrapped.
 
 'wrap-search' (bool)::
 

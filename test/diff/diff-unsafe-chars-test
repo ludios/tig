@@ -33,10 +33,10 @@ test_tig show < unsafe.diff
 
 assert_equals 'diff.screen' strict <<EOF
 @@ -0,0 +1,4 @@
-+A[ ]B[�]C[�]D[�]E[  ]F[
-+�]G
-+�]�]�]�]�]�]�]�]�]�]�]�
-+]
++A[ ]B[�]C[�]D[�]E[  ]F
+↪[�]G
++�]�]�]�]�]�]�]�]�]�]�]
+↪�]
 +L[ ]P[ ]
 +שלום 中文
  

@@ -20,6 +20,7 @@
 #include "tig/search.h"
 #include "tig/draw.h"
 #include "tig/display.h"
+#include "tig/wrap.h"
 
 /*
  * Navigation
@@ -280,7 +281,7 @@ move_view(struct view *view, enum request request)
 	if (!view_is_displayed(view)) {
 		view->pos.offset += scroll_steps;
 		assert(0 <= view->pos.offset && view->pos.offset < view->lines);
-		view->ops->select(view, &view->line[view->pos.lineno]);
+		view->ops->select(view, line_first_row(&view->line[view->pos.lineno]));
 		return;
 	}
 
@@ -315,7 +316,7 @@ select_view_line(struct view *view, unsigned long lineno)
 				wnoutrefresh(view->win);
 			}
 		} else {
-			view->ops->select(view, &view->line[view->pos.lineno]);
+			view->ops->select(view, line_first_row(&view->line[view->pos.lineno]));
 		}
 	}
 }
@@ -450,6 +451,7 @@ reset_view(struct view *view)
 	free(view->line);
 
 	reset_search(view);
+	view->wrapped_rows = 0;
 	view->prev_pos = view->pos;
 	/* A view without a previous view is the first view */
 	if (!view->prev && !view->lines && view->prev_pos.lineno == 0)
@@ -654,6 +656,13 @@ update_view(struct view *view)
 			end_update(view, true);
 			return false;
 		}
+	}
+
+	/* Before the view's read function gets to select a line at the end
+	 * of its input. */
+	if (wrap_view(view) && view_is_displayed(view)) {
+		werase(view->win);
+		redraw = true;
 	}
 
 	if (io_error(view->pipe)) {
@@ -1155,6 +1164,32 @@ grep_refs(struct view *view, struct view_column *column, const struct ref *ref)
 	return false;
 }
 
+/* Whether the search of `view` matches at `line`, which is the first row of
+ * a wrapped line with the text of `box`.  That row holds the text of the
+ * whole line, but stands for the piece that it draws: a match in the piece
+ * of a later row is found at that row.  A match that no row shows whole is
+ * found here. */
+static bool
+grep_wrapped_line(struct view *view, struct line *line, const struct box *box)
+{
+	char *shown = strndup(box->text, box->wrap_at);
+	const char *text[] = { shown, NULL };
+	bool matched = shown && grep_text(view, text);
+	struct line *row;
+
+	free(shown);
+	if (matched) {
+		return true;
+	}
+	for (row = line + 1; view_has_line(view, row) && row->wrapped; row++) {
+		if (view_column_grep(view, row)) {
+			return false;
+		}
+	}
+	text[0] = box->text;
+	return grep_text(view, text);
+}
+
 bool
 view_column_grep(struct view *view, struct line *line)
 {
@@ -1164,6 +1199,9 @@ view_column_grep(struct view *view, struct line *line)
 
 	if (!ok)
 		return false;
+
+	if (column_data.box && column_data.box->wrap_at)
+		return grep_wrapped_line(view, line, column_data.box);
 
 	if (column_data.section) {
 		const char *text[] = {
@@ -1618,14 +1656,34 @@ view_column_info_update(struct view *view, struct line *line)
 	return changed;
 }
 
+/* Work out the widths of the columns of `view` again, when the options of
+ * a column have changed since they were last worked out. */
+void
+view_column_info_refresh(struct view *view)
+{
+	size_t i;
+
+	if (!view->columns || !view_column_info_changed(view, false)) {
+		return;
+	}
+	view_column_reset(view);
+	for (i = 0; i < view->lines; i++) {
+		view_column_info_update(view, &view->line[i]);
+	}
+}
+
 struct line *
 find_line_by_type(struct view *view, struct line *line, enum line_type type, int direction, enum line_type fence)
 {
-	for (; view_has_line(view, line); line += direction)
+	for (; view_has_line(view, line); line += direction) {
+		/* A later row of a wrapped line is not a line of its own. */
+		if (line->wrapped)
+			continue;
 		if (line->type == type)
 			return line;
-		else if (line->type == fence)
+		if (line->type == fence)
 			break;
+	}
 
 	return NULL;
 }
@@ -1659,7 +1717,7 @@ view_request(struct view *view, enum request request)
 		return REQ_NONE;
 	}
 
-	return view->ops->request(view, request, &view->line[view->pos.lineno]);
+	return view->ops->request(view, request, line_first_row(&view->line[view->pos.lineno]));
 }
 
 /*
@@ -1704,6 +1762,8 @@ add_line_at(struct view *view, unsigned long pos, const void *data, enum line_ty
 	}
 
 	if (pos < view->lines) {
+		/* The rows from the new one on are yet to be wrapped. */
+		view->wrapped_rows = MIN(view->wrapped_rows, pos);
 		view->lines++;
 		line = view->line + pos;
 		lineno = line->lineno;
@@ -1829,6 +1889,7 @@ append_line_format(struct view *view, struct line *line, const char *fmt, ...)
 	box->cell[box->cells - 1].length += fmtlen;
 	line->data = box;
 	line->dirty = true;
+	wrap_line_changed(view, line);
 
 	if (view->ops->column_bits)
 		view_column_info_update(view, line);

@@ -821,7 +821,7 @@ stage_read(struct view *view, struct buffer *buf, bool force_stop)
 static struct view_ops stage_ops = {
 	"line",
 	argv_env.status,
-	VIEW_DIFF_LIKE | VIEW_REFRESH | VIEW_FLEX_WIDTH,
+	VIEW_DIFF_LIKE | VIEW_REFRESH | VIEW_FLEX_WIDTH | VIEW_WRAPPABLE,
 	sizeof(struct stage_state),
 	stage_open,
 	stage_read,

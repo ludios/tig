@@ -183,8 +183,9 @@ Build: autotools (`configure.ac`, `Makefile`, `config.make.in`); `make` builds `
 - **Views** (one per mode): `main.c` (commit list + graph), `diff.c` (diff view; also the
   external diff-highlight filter hook and ANSI-escape–to-cells parsing), `stage.c` (staged/
   unstaged hunks; reuses diff parsing), `status.c`, `log.c`, `reflog.c`, `blame.c`, `blob.c`,
-  `tree.c`, `grep.c`, `stash.c`, `refs.c`, `help.c`, `pager.c` (generic pager + line wrapping;
-  base for diff-likes).
+  `tree.c`, `grep.c`, `stash.c`, `refs.c`, `help.c`, `pager.c` (generic pager; base for
+  diff-likes). `wrap.c` wraps long lines over several rows in the pager-like views (the
+  `wrap-lines` option); `include/tig/wrap.h` explains how wrapped lines are stored.
 - **Line typing & color**: `line.c` (maps line prefixes/regexes to `enum line_type`, dynamic
   line rules, curses color-pair allocation) with `include/tig/line.h` (the `LINE_INFO` type
   table). `graph-v1.c`/`graph-v2.c` (commit-graph column layout and coloring).

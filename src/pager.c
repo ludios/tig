@@ -69,42 +69,6 @@ add_pager_refs(struct view *view, const char *commit_id)
 	add_line_text(view, buf, LINE_PP_REFS);
 }
 
-static struct line *
-pager_wrap_line(struct view *view, const char *data, enum line_type type)
-{
-	size_t first_line = 0;
-	bool has_first_line = false;
-	size_t datalen = strlen(data);
-	size_t lineno = 0;
-
-	while (datalen > 0 || !has_first_line) {
-		int width;
-		int trimmed;
-		bool wrapped = !!first_line;
-		size_t linelen = utf8_length(&data, datalen, 0, &width, view->width, &trimmed, wrapped, opt_tab_size);
-		struct line *line;
-
-		line = add_line_text_at_(view, view->lines, data, linelen, type, 1, wrapped);
-		if (!line)
-			break;
-		if (!has_first_line) {
-			first_line = view->lines - 1;
-			has_first_line = true;
-		}
-
-		if (!wrapped)
-			lineno = line->lineno;
-
-		line->wrapped = wrapped;
-		line->lineno = lineno;
-
-		datalen -= linelen;
-		data += linelen;
-	}
-
-	return has_first_line ? &view->line[first_line] : NULL;
-}
-
 bool
 pager_common_read(struct view *view, const char *data, enum line_type type, struct line **line_ptr)
 {
@@ -113,12 +77,7 @@ pager_common_read(struct view *view, const char *data, enum line_type type, stru
 	if (!data)
 		return true;
 
-	if (opt_wrap_lines) {
-		line = pager_wrap_line(view, data, type);
-	} else {
-		line = add_line_text(view, data, type);
-	}
-
+	line = add_line_text(view, data, type);
 	if (!line)
 		return false;
 
@@ -224,7 +183,7 @@ pager_open(struct view *view, enum open_flags flags)
 static struct view_ops pager_ops = {
 	"line",
 	"",
-	VIEW_OPEN_DIFF | VIEW_NO_REF | VIEW_NO_GIT_DIR,
+	VIEW_OPEN_DIFF | VIEW_NO_REF | VIEW_NO_GIT_DIR | VIEW_WRAPPABLE,
 	sizeof(struct diff_state),
 	pager_open,
 	pager_read,

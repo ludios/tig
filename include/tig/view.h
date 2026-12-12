@@ -38,6 +38,10 @@ struct box_cell {
 struct box {
 	const char *text;
 	size_t cells;
+	/* For the first row of a wrapped line (see wrap.h): the number of
+	 * bytes of `text` that the row draws.  0 when the row draws all of
+	 * `text`. */
+	size_t wrap_at;
 	struct box_cell cell[1];
 };
 
@@ -79,6 +83,7 @@ enum view_flag {
 	VIEW_FLEX_WIDTH		= 1 << 17,
 	VIEW_RESET_DISPLAY	= 1 << 18,
 	VIEW_TREE_LIKE		= 1 << 19,
+	VIEW_WRAPPABLE		= 1 << 20,	/* Each line is a `struct box`: see wrap.h. */
 };
 
 #define view_has_flags(view, flag)	((view)->ops->flags & (flag))
@@ -146,6 +151,12 @@ struct view {
 	/* Number of lines with custom status, not to be counted in the
 	 * view title. */
 	unsigned int custom_lines;
+
+	/* Wrapping; see wrap.h. */
+	int wrap_width;		/* Width that the lines are wrapped to; 0 when they are not wrapped;
+				 * -1 when they are to be wrapped again whatever the width. */
+	size_t wrapped_rows;	/* The rows before this index are wrapped to wrap_width;
+				 * the rows from this index on are yet to be. */
 
 	/* Drawing */
 	struct line *curline;	/* Line currently being drawn. */
@@ -317,7 +328,7 @@ bool view_column_info_update(struct view *view, struct line *line);
 enum status_code parse_view_config(struct view_column **column, const char *view_name, const char *argv[]);
 enum status_code parse_view_column_config(const char *view_name, enum view_column_type type, const char *option_name, const char *argv[]);
 enum status_code format_view_config(struct view_column *column, char buf[], size_t bufsize);
-bool view_has_wrapped_lines(struct view *view);
+void view_column_info_refresh(struct view *view);
 
 struct line *
 find_line_by_type(struct view *view, struct line *line, enum line_type type, int direction, enum line_type fence);
@@ -374,6 +385,18 @@ box_text(const struct line *line)
 	const struct box *box = line->data;
 
 	return box->text;
+}
+
+/* The row that begins the line which the row `line` belongs to: `line`
+ * itself, unless it is a later row of a wrapped line (see wrap.h). */
+static inline struct line *
+line_first_row(struct line *line)
+{
+	while (line->wrapped) {
+		line--;
+	}
+
+	return line;
 }
 
 static inline size_t

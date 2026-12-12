@@ -21,6 +21,7 @@
 #include "tig/display.h"
 #include "tig/watch.h"
 #include "tig/prefetch.h"
+#include "tig/wrap.h"
 
 #ifdef HAVE_READLINE
 #include <readline/readline.h>
@@ -446,6 +447,12 @@ resize_display(void)
 	}
 
 	redraw_display_separator(false);
+
+	/* Lines are wrapped to the width of their view. */
+	foreach_displayed_view (view, i) {
+		if (wrap_view(view))
+			redraw_view(view);
+	}
 }
 
 void
@@ -562,10 +569,11 @@ save_view(struct view *view, const char *path)
 	for (i = 0; i < view->lines; i++) {
 		struct line *line = &view->line[i];
 
-		fprintf(file, "line[%3zu] type=%s selected=%u\n",
+		fprintf(file, "line[%3zu] type=%s selected=%u%s\n",
 			i,
 			enum_name(get_line_type_name(line->type)),
-			line->selected);
+			line->selected,
+			line->wrapped ? " wrapped=1" : "");
 
 		if (view->columns &&
 		    view->ops->get_column_data(view, line, &column_data) &&
@@ -584,6 +592,8 @@ save_view(struct view *view, const char *path)
 				offset += cell->length;
 			}
 
+			if (box->wrap_at)
+				fprintf(file, " wrap-at=%zu", box->wrap_at);
 			fprintf(file, "\n");
 		}
 	}
