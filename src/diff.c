@@ -778,8 +778,9 @@ diff_restore_line(struct view *view, struct diff_state *state)
 		unsigned int lineno = diff_get_lineno(view, line, false);
 
 		for (line++; view_has_line(view, line) && (line->wrapped || line->type != LINE_DIFF_CHUNK); line++) {
-			if (line->wrapped)
+			if (line->wrapped) {
 				continue;
+			}
 			if (lineno == state->lineno) {
 				unsigned long lineno = line - view->line;
 				unsigned long offset = lineno - (state->pos.lineno - state->pos.offset);
@@ -938,12 +939,15 @@ diff_get_lineno(struct view *view, struct line *line, bool old)
 
 	lineno = old ? chunk_header.old.position : chunk_header.new.position;
 
-	for (chunk++; chunk < line; chunk++)
-		if (chunk->wrapped)
+	for (chunk++; chunk < line; chunk++) {
+		if (chunk->wrapped) {
 			continue;
-		else if (old ? chunk->type != LINE_DIFF_ADD && chunk->type != LINE_DIFF_ADD2
-			     : chunk->type != LINE_DIFF_DEL && chunk->type != LINE_DIFF_DEL2)
+		}
+		if (old ? chunk->type != LINE_DIFF_ADD && chunk->type != LINE_DIFF_ADD2
+			: chunk->type != LINE_DIFF_DEL && chunk->type != LINE_DIFF_DEL2) {
 			lineno++;
+		}
+	}
 
 	return lineno;
 }

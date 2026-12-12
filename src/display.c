@@ -450,8 +450,9 @@ resize_display(void)
 
 	/* Lines are wrapped to the width of their view. */
 	foreach_displayed_view (view, i) {
-		if (wrap_view(view))
+		if (wrap_view(view)) {
 			redraw_view(view);
+		}
 	}
 }
 
@@ -592,8 +593,9 @@ save_view(struct view *view, const char *path)
 				offset += cell->length;
 			}
 
-			if (box->wrap_at)
+			if (box->wrap_at) {
 				fprintf(file, " wrap-at=%zu", box->wrap_at);
+			}
 			fprintf(file, "\n");
 		}
 	}

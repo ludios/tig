@@ -685,7 +685,7 @@ update_view(struct view *view)
 	}
 
 	/* Before the view's read function gets to select a line at the end
-	 * of its input. */
+	 * of its input: it finds the line among the rows. */
 	if (wrap_view(view) && view_is_displayed(view)) {
 		werase(view->win);
 		redraw = true;
@@ -1642,13 +1642,14 @@ view_column_info_update(struct view *view, struct line *line)
 		case VIEW_COLUMN_LINE_NUMBER:
 			width = column->opt.line_number.width;
 			if (!width) {
-				if (column_data.line_number)
+				if (column_data.line_number) {
 					width = count_digits(*column_data.line_number);
-				else if (view_has_flags(view, VIEW_WRAPPABLE))
+				} else if (view_has_flags(view, VIEW_WRAPPABLE)) {
 					/* The column numbers lines, not rows. */
 					width = count_digits(line->lineno);
-				else
+				} else {
 					width = count_digits(view->lines);
+				}
 			}
 			if (width < 3)
 				width = 3;
@@ -1711,12 +1712,15 @@ find_line_by_type(struct view *view, struct line *line, enum line_type type, int
 {
 	for (; view_has_line(view, line); line += direction) {
 		/* A later row of a wrapped line is not a line of its own. */
-		if (line->wrapped)
+		if (line->wrapped) {
 			continue;
-		if (line->type == type)
+		}
+		if (line->type == type) {
 			return line;
-		if (line->type == fence)
+		}
+		if (line->type == fence) {
 			break;
+		}
 	}
 
 	return NULL;
@@ -1849,11 +1853,18 @@ add_line_nodata(struct view *view, enum line_type type)
 }
 
 struct line *
-add_line_text_at_(struct view *view, unsigned long pos, const char *text, size_t textlen, enum line_type type, size_t cells, bool custom)
+add_line_text_at(struct view *view, unsigned long pos, const char *text, enum line_type type, size_t cells)
 {
+	size_t textlen = strlen(text);
+	struct line *line;
 	struct box *box;
-	struct line *line = add_line_at(view, pos, NULL, type, box_sizeof(NULL, cells, textlen), custom);
 
+	/* If the filename contains a space, Git adds a tab at the end of
+	 * the line, to satisfy GNU patch. Drop it to correct the filename. */
+	if ((type == LINE_DIFF_ADD_FILE || type == LINE_DIFF_DEL_FILE) && text[textlen - 1] == '\t')
+		textlen--;
+
+	line = add_line_at(view, pos, NULL, type, box_sizeof(NULL, cells, textlen), false);
 	if (!line)
 		return NULL;
 
@@ -1865,19 +1876,6 @@ add_line_text_at_(struct view *view, unsigned long pos, const char *text, size_t
 	if (view->ops->column_bits)
 		view_column_info_update(view, line);
 	return line;
-}
-
-struct line *
-add_line_text_at(struct view *view, unsigned long pos, const char *text, enum line_type type, size_t cells)
-{
-	size_t textlen = strlen(text);
-
-	/* If the filename contains a space, Git adds a tab at the end of
-	 * the line, to satisfy GNU patch. Drop it to correct the filename. */
-	if ((type == LINE_DIFF_ADD_FILE || type == LINE_DIFF_DEL_FILE) && text[textlen - 1] == '\t')
-		textlen--;
-
-	return add_line_text_at_(view, pos, text, textlen, type, cells, false);
 }
 
 struct line *

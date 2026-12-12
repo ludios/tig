@@ -203,8 +203,9 @@ draw_text_overflow(struct view *view, const char *text, int length, enum line_ty
 {
 	bool on = overflow_length > 0;
 
-	if (length == -1)
+	if (length == -1) {
 		length = strlen(text);
+	}
 
 	if (on) {
 		int overflow = overflow_length + offset;
@@ -214,16 +215,18 @@ draw_text_overflow(struct view *view, const char *text, int length, enum line_ty
 		int trimmed = false;
 		size_t len = utf8_length(&tmp, length, 0, &text_width, max, &trimmed, false, 1);
 
-		if (draw_text_expanded(view, type, text, length, text_width, max < overflow, view->col))
+		if (draw_text_expanded(view, type, text, length, text_width, max < overflow, view->col)) {
 			return true;
+		}
 
 		text += len;
 		length -= len;
 		type = LINE_OVERFLOW;
 	}
 
-	if (length > 0 && draw_text_expanded(view, type, text, length, VIEW_MAX_LEN(view), false, view->col))
+	if (length > 0 && draw_text_expanded(view, type, text, length, VIEW_MAX_LEN(view), false, view->col)) {
 		return true;
+	}
 
 	return VIEW_MAX_LEN(view) <= 0;
 }
@@ -611,8 +614,9 @@ view_column_draw(struct view *view, struct line *line, unsigned int lineno)
 			/* Where lines can wrap, number the lines and not
 			 * the rows. */
 			if (view_has_flags(view, VIEW_WRAPPABLE)) {
-				if (draw_lineno_custom(view, column, line->wrapped ? 0 : line->lineno))
+				if (draw_lineno_custom(view, column, line->wrapped ? 0 : line->lineno)) {
 					return true;
+				}
 				continue;
 			}
 
@@ -665,8 +669,9 @@ view_column_draw(struct view *view, struct line *line, unsigned int lineno)
 			size_t shown = box && box->wrap_at ? box->wrap_at : SIZE_MAX;
 			size_t indent = 0;
 
-			if (line->wrapped && draw_text(view, LINE_DELIMITER, wrap_marker()))
+			if (line->wrapped && draw_text(view, LINE_DELIMITER, wrap_marker())) {
 				return true;
+			}
 
 			if (line->graph_indent) {
 				indent = get_graph_indent(text);
@@ -680,8 +685,9 @@ view_column_draw(struct view *view, struct line *line, unsigned int lineno)
 				int length = shown == SIZE_MAX ? -1 : (int) (shown - MIN(shown, indent));
 
 				if (draw_text_overflow(view, text, length, LINE_DEFAULT,
-						       column->opt.text.commit_title_overflow, 4))
+						       column->opt.text.commit_title_overflow, 4)) {
 					return true;
+				}
 
 			} else if (box) {
 				const char *text = box->text;
