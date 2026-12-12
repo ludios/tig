@@ -155,6 +155,7 @@ struct view {
 	/* Wrapping; see wrap.h. */
 	int wrap_width;		/* Width that the lines are wrapped to; 0 when they are not wrapped;
 				 * -1 when they are to be wrapped again whatever the width. */
+	int wrap_tab_size;	/* The tab size that they were wrapped with. */
 	size_t wrapped_rows;	/* The number of rows that wrap_view(), unwrap_view() or
 				 * reset_view() last left.  wrap_view() takes the rows from
 				 * this index on for lines added since. */

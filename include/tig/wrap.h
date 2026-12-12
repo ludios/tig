@@ -37,17 +37,13 @@
  * make each line a single row again when the lines are not to be wrapped.
  * Call this after the width or an option changed, and after lines were
  * added or changed; it does nothing when the wrapping is already right.
- * Keeps the selected line selected.
+ * The selection stays on the text that it is on.  Out of memory, the lines
+ * are left as single rows, and the next call tries again.
  *
  * Returns true when the whole view has to be drawn again: rows were added
  * or removed, and not just for lines added since the last call.  Otherwise
  * it is enough to draw the dirty rows. */
 bool wrap_view(struct view *view);
-
-/* Have the next wrap_view() wrap all the lines of `view` again, if they are
- * wrapped now.  For when something else than the width of the view moves
- * the breaks: the tab size, say. */
-void wrap_view_again(struct view *view);
 
 /* Tell that the text of `line`, a line of `view`, has changed.  `line` must
  * be the first row of its line.  If wrap_view() has wrapped the line, or the

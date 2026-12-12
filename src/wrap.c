@@ -44,23 +44,6 @@ wrap_wanted_width(struct view *view)
 	return width >= WRAP_MIN_WIDTH ? width : 0;
 }
 
-/* Remove the rows after row `first`, which must all be later rows of the
- * line that row `first` holds, and make row `first` draw the whole line. */
-static void
-wrap_undo_line(struct view *view, size_t first)
-{
-	struct box *box = view->line[first].data;
-
-	while (view->lines > first + 1) {
-		struct line *row = &view->line[--view->lines];
-
-		assert(row->wrapped);
-		free(row->data);
-		view->custom_lines--;
-	}
-	box->wrap_at = 0;
-}
-
 /* The number of bytes of the line in `line`, which holds the whole line,
  * that its first row draws when the line is wrapped to `width` columns: all
  * `length` bytes of it when the line fits in one row. */
@@ -78,17 +61,16 @@ wrap_first_row_length(const struct line *line, size_t length, int width)
 
 /* Wrap the line in row `first` to `width` columns.  The row must be the
  * last one of `view` and hold a whole line; the rows that the line needs
- * besides it are added after it.  Returns false when out of memory, leaving
- * the line as a single row. */
+ * besides it are added after it.  Returns false when out of memory; the
+ * line is then left without some of its rows. */
 static bool
 wrap_line(struct view *view, size_t first, int width)
 {
-	struct box *box = view->line[first].data;
-	enum line_type type = view->line[first].type;
-	unsigned int lineno = view->line[first].lineno;
+	const struct line line = view->line[first];
+	struct box *box = line.data;
 	size_t length = box_text_length(box);
-	size_t pos = wrap_first_row_length(&view->line[first], length, width);
-	size_t cell = 0;	/* The first cell that reaches beyond `pos`, ... */
+	size_t pos = wrap_first_row_length(&line, length, width);
+	size_t cell = 0;	/* The first cell that reaches beyond `pos`, once the loop below has got to it, ... */
 	size_t cell_start = 0;	/* ... and the offset in the text at which it starts. */
 
 	assert(first + 1 == view->lines);
@@ -112,14 +94,17 @@ wrap_line(struct view *view, size_t first, int width)
 			cells_end += box->cell[cell + cells].length;
 		}
 
-		row = add_line_at(view, view->lines, NULL, type, box_sizeof(NULL, cells, end - pos), true);
+		row = add_line_at(view, view->lines, NULL, line.type, box_sizeof(NULL, cells, end - pos), true);
 		if (!row) {
-			wrap_undo_line(view, first);
 			return false;
 		}
 		row->wrapped = 1;
+		row->lineno = line.lineno;
+		/* The row may show something else on the screen by now. */
 		row->cleareol = 1;
-		row->lineno = lineno;
+		/* wrap_rows() looks at each row of a line that has a search
+		 * result. */
+		row->search_result = line.search_result;
 
 		/* The row gets the cells that it has text of, with the first
 		 * and the last cut down to that text. */
@@ -137,9 +122,10 @@ wrap_line(struct view *view, size_t first, int width)
 }
 
 /* Make each line from row `from` on a single row again: remove the later
- * rows of each line, and let its first row draw all of it.  Row `from` must
- * be the first row of a line.  This allocates nothing, so it can't fail.  A
- * search result on a removed row passes to the first row of its line.
+ * rows of each line, and let its first row draw all of it.  Row `from`, if
+ * there is one, must be the first row of a line.  This doesn't allocate
+ * anything, so it can't fail.  A search result on a removed row passes to
+ * the first row of its line.
  *
  * `*followed` is the index of the first row of some line, or SIZE_MAX for
  * none; it is set to the index that the row has afterwards.
@@ -152,6 +138,8 @@ wrap_remove_rows(struct view *view, size_t from, size_t *followed)
 	size_t kept = from;
 	size_t removed;
 	size_t row;
+
+	assert(from >= view->lines || !view->line[from].wrapped);
 
 	for (row = from; row < view->lines; row++) {
 		struct line *line = &view->line[row];
@@ -175,22 +163,24 @@ wrap_remove_rows(struct view *view, size_t from, size_t *followed)
 	return removed;
 }
 
-/* Wrap each line from row `from` on to `width` columns.  Each of those rows
- * must hold a whole line.  Out of memory, lines are left as single rows,
- * and a line that can't be kept at all is dropped.
+/* Wrap each line from row `from` on to `width` columns.  There must be
+ * such rows, and each of them must hold a whole line.
  *
  * `*followed` is the index of one of the rows, or SIZE_MAX for none; it is
  * set to the index that the row has afterwards.
  *
- * Returns true when the number of rows changed. */
+ * Returns false when out of memory; some lines are then left without rows
+ * that they need. */
 static bool
 wrap_add_rows(struct view *view, size_t from, int width, size_t *followed)
 {
 	size_t follow = *followed;
 	size_t count = view->lines - from;
-	struct line *lines = count ? malloc(count * sizeof(*lines)) : NULL;
+	struct line *lines = malloc(count * sizeof(*lines));
+	bool ok = true;
 	size_t i;
 
+	assert(count > 0);
 	if (!lines) {
 		return false;
 	}
@@ -198,34 +188,26 @@ wrap_add_rows(struct view *view, size_t from, int width, size_t *followed)
 	view->lines = from;
 
 	for (i = 0; i < count; i++) {
-		struct box *box = lines[i].data;
-		bool matched = lines[i].search_result;
-		/* Passing no size makes the new row take over the box. */
-		struct line *line = add_line_at(view, view->lines, box, lines[i].type, 0, false);
+		/* With a size of 0, the new row takes over the box.  That
+		 * only needs room in the array of rows, and tig exits when
+		 * it can't get that. */
+		struct line *line = add_line_at(view, view->lines, lines[i].data, lines[i].type, 0, false);
 		size_t row = view->lines - 1;
 
-		if (!line) {
-			free(box);
-			continue;
-		}
-		/* The row may show something else on the screen by now. */
+		assert(line && !lines[i].wrapped);
 		*line = lines[i];
+		/* The row may show something else on the screen by now. */
 		line->dirty = line->cleareol = 1;
 		if (from + i == follow) {
 			*followed = row;
 		}
-
-		if (width && !wrap_line(view, row, width)) {
-			width = 0;
-		}
-		/* Keep the search results on the rows that show them. */
-		for (; matched && *view->grep && row < view->lines; row++) {
-			view->line[row].search_result = view->ops->grep(view, &view->line[row]);
+		if (ok && !wrap_line(view, row, width)) {
+			ok = false;
 		}
 	}
 	free(lines);
 
-	return view->lines != from + count;
+	return ok;
 }
 
 /* The number of bytes of its line that the row `line` draws. */
@@ -237,52 +219,71 @@ wrap_row_length(const struct line *line)
 	return box->wrap_at ? box->wrap_at : box_text_length(box);
 }
 
-/* Wrap the lines from row `from` on to `width` columns, or make each of
- * them a single row when `width` is 0, which can't fail.  Row `from` must be
- * the first row of a line.  The selection stays on the text that it is on.
+/* Wrap the lines from row `from` on to `*width` columns, or make each of
+ * them a single row when `*width` is 0, which can't fail.  Row `from` must
+ * be the first row of a line.  The selection stays on the text that it is
+ * on: on the row that has the first byte of the selected row.
+ *
+ * Out of memory, every line of the view is made a single row instead, and
+ * `*width` is set to 0.
  *
  * Returns true when rows were added or removed. */
 static bool
-wrap_rows(struct view *view, size_t from, int width)
+wrap_rows(struct view *view, size_t from, int *width)
 {
 	size_t selected = view->pos.lineno;
-	bool has_selected = from <= selected && selected < view->lines;
+	bool has_selected = selected < view->lines;
 	size_t followed = SIZE_MAX;	/* The first row of the selected line. */
 	size_t selected_byte = 0;	/* The byte of that line at which the selected row begins. */
+	size_t removed;
+	size_t unwrapped_rows;
 	bool changed;
+	size_t row;
 
 	if (from >= view->lines) {
 		return false;
 	}
-	assert(!view->line[from].wrapped);
-
 	if (has_selected) {
-		const struct line *row = line_first_row(&view->line[selected]);
+		const struct line *line = line_first_row(&view->line[selected]);
 
-		followed = row - view->line;
-		for (; row < &view->line[selected]; row++) {
-			selected_byte += wrap_row_length(row);
+		followed = line - view->line;
+		for (; line < &view->line[selected]; line++) {
+			selected_byte += wrap_row_length(line);
 		}
 	}
 
-	changed = wrap_remove_rows(view, from, &followed) > 0;
-	if (width && wrap_add_rows(view, from, width, &followed)) {
+	removed = wrap_remove_rows(view, from, &followed);
+	unwrapped_rows = view->lines;
+	if (*width && !wrap_add_rows(view, from, *width, &followed)) {
+		from = 0;
+		wrap_remove_rows(view, from, &followed);
+		*width = 0;
 		changed = true;
+	} else {
+		changed = removed > 0 || view->lines != unwrapped_rows;
 	}
 	if (!changed) {
 		return false;
 	}
 
-	/* More rows can take more digits to number. */
-	if (view->lines > from) {
-		view_column_info_update(view, &view->line[view->lines - 1]);
+	/* A search result belongs on the rows that show it.  Each row of a
+	 * line that had one is marked. */
+	for (row = from; *view->grep && row < view->lines; row++) {
+		struct line *line = &view->line[row];
+
+		if (line->search_result) {
+			line->search_result = view->ops->grep(view, line);
+		}
 	}
+	/* The search results are numbered by row. */
+	reset_search(view);
+
 	if (has_selected) {
 		/* Select the row that now has the byte at which the selected
 		 * row began, on the same row of the screen. */
 		unsigned long screen_row = selected > view->pos.offset ? selected - view->pos.offset : 0;
-		size_t row = followed;
 
+		row = followed;
 		while (row + 1 < view->lines && view->line[row + 1].wrapped &&
 		       selected_byte >= wrap_row_length(&view->line[row])) {
 			selected_byte -= wrap_row_length(&view->line[row]);
@@ -290,8 +291,6 @@ wrap_rows(struct view *view, size_t from, int width)
 		}
 		goto_view_line(view, row > screen_row ? row - screen_row : 0, row);
 	}
-	/* The search results are numbered by row. */
-	reset_search(view);
 
 	return true;
 }
@@ -302,8 +301,10 @@ wrap_view(struct view *view)
 	/* The rows from this one on were added since the last call.  When
 	 * only they change, it is enough to draw the dirty rows. */
 	size_t new_rows = view->wrapped_rows;
-	bool changed = false;
+	int wanted_width;
 	int width;
+	size_t from;
+	bool changed;
 
 	if (!view_has_flags(view, VIEW_WRAPPABLE)) {
 		return false;
@@ -311,57 +312,51 @@ wrap_view(struct view *view)
 
 	/* The text column gets what the line-number column leaves. */
 	view_column_info_refresh(view);
+	width = wanted_width = wrap_wanted_width(view);
 
-	/* Wrapping adds rows, more rows can widen the line-number column,
-	 * and that narrows the text column: hence the loop.  The column
-	 * never narrows here, so the loop ends. */
-	while ((width = wrap_wanted_width(view)) != view->wrap_width ||
-	       view->wrapped_rows < view->lines) {
-		size_t from = width == view->wrap_width ? view->wrapped_rows : 0;
+	/* The lines that are wrapped already stay as they are, unless
+	 * something that moves the breaks has changed. */
+	from = width == view->wrap_width && opt_tab_size == view->wrap_tab_size ? view->wrapped_rows : 0;
+	changed = (width || view->wrap_width)
+		&& wrap_rows(view, from, &width)
+		&& (from < new_rows || width != wanted_width);
 
-		if ((width || view->wrap_width) && wrap_rows(view, from, width) && from < new_rows) {
-			changed = true;
-		}
-		view->wrap_width = width;
-		view->wrapped_rows = view->lines;
-	}
+	/* Out of memory, `width` is 0 now, which makes the next call wrap
+	 * all the lines again. */
+	view->wrap_width = width;
+	view->wrap_tab_size = opt_tab_size;
+	view->wrapped_rows = view->lines;
 
 	return changed;
 }
 
 void
-wrap_view_again(struct view *view)
-{
-	/* A view with a wrap_width of 0 has no line to wrap again.  When
-	 * its lines are to be wrapped after all, wrap_view() sees that the
-	 * width has changed. */
-	if (view->wrap_width) {
-		view->wrap_width = -1;
-	}
-}
-
-void
 wrap_line_changed(struct view *view, struct line *line)
 {
-	const struct box *box = line->data;
-	size_t length = box_text_length(box);
+	const struct box *box;
+	size_t length;
 
 	assert(view_has_line(view, line) && !line->wrapped);
 	/* wrap_view() has not seen the line yet, and will take it as it is. */
 	if (line - view->line >= view->wrapped_rows) {
 		return;
 	}
+	box = line->data;
+	length = box_text_length(box);
 	if (box->wrap_at ||
 	    (view->wrap_width > 0 && wrap_first_row_length(line, length, view->wrap_width) != length)) {
-		wrap_view_again(view);
+		/* This is not the width of any view. */
+		view->wrap_width = -1;
 	}
 }
 
 void
 unwrap_view(struct view *view)
 {
+	int width = 0;
+
 	if (view->wrap_width) {
-		wrap_rows(view, 0, 0);
+		wrap_rows(view, 0, &width);
 	}
 	view->wrap_width = 0;
 	view->wrapped_rows = view->lines;

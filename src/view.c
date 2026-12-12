@@ -1638,6 +1638,9 @@ view_column_info_update(struct view *view, struct line *line)
 			if (!width) {
 				if (column_data.line_number)
 					width = count_digits(*column_data.line_number);
+				else if (view_has_flags(view, VIEW_WRAPPABLE))
+					/* The column numbers lines, not rows. */
+					width = count_digits(line->lineno);
 				else
 					width = count_digits(view->lines);
 			}

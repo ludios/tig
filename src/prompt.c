@@ -929,19 +929,6 @@ prompt_option_flags(struct view *view, const char *option)
 	return VIEW_NO_FLAGS;
 }
 
-/* Have every view wrap its lines again, at its next wrap_view(): a changed
- * option may be one that moves the breaks, such as tab-size. */
-static void
-prompt_rewrap_views(void)
-{
-	struct view *view;
-	int i;
-
-	foreach_view (view, i) {
-		wrap_view_again(view);
-	}
-}
-
 static void
 prompt_update_display(enum view_flag flags)
 {
@@ -954,6 +941,7 @@ prompt_update_display(enum view_flag flags)
 	}
 
 	foreach_displayed_view(view, i) {
+		/* The option may be one that the wrapping depends on. */
 		wrap_view(view);
 		if (view_has_flags(view, flags) && view_can_refresh(view))
 			reload_view(view);
@@ -1096,7 +1084,6 @@ run_prompt_command(struct view *view, const char *argv[])
 			return REQ_NONE;
 		}
 
-		prompt_rewrap_views();
 		prompt_update_display(flags);
 
 		if (*action)
@@ -1130,7 +1117,6 @@ run_prompt_command(struct view *view, const char *argv[])
 			report("%s", get_status_message(code));
 			return REQ_NONE;
 		}
-		prompt_rewrap_views();
 
 		if (!strcmp(cmd, "set")) {
 			enum view_flag flags = prompt_option_flags(view, argv[1]);
