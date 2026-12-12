@@ -136,81 +136,139 @@ wrap_line(struct view *view, size_t first, int width)
 	return true;
 }
 
+/* Make each line from row `from` on a single row again: remove the later
+ * rows of each line, and let its first row draw all of it.  Row `from` must
+ * be the first row of a line.  This allocates nothing, so it can't fail.  A
+ * search result on a removed row passes to the first row of its line.
+ *
+ * `*followed` is the index of the first row of some line, or SIZE_MAX for
+ * none; it is set to the index that the row has afterwards.
+ *
+ * Returns the number of rows removed. */
+static size_t
+wrap_remove_rows(struct view *view, size_t from, size_t *followed)
+{
+	size_t follow = *followed;
+	size_t kept = from;
+	size_t removed;
+	size_t row;
+
+	for (row = from; row < view->lines; row++) {
+		struct line *line = &view->line[row];
+		struct box *box = line->data;
+
+		if (line->wrapped) {
+			view->line[kept - 1].search_result |= line->search_result;
+			free(box);
+			view->custom_lines--;
+			continue;
+		}
+		if (row == follow) {
+			*followed = kept;
+		}
+		box->wrap_at = 0;
+		view->line[kept++] = *line;
+	}
+	removed = view->lines - kept;
+	view->lines = kept;
+
+	return removed;
+}
+
+/* Wrap each line from row `from` on to `width` columns.  Each of those rows
+ * must hold a whole line.  Out of memory, lines are left as single rows,
+ * and a line that can't be kept at all is dropped.
+ *
+ * `*followed` is the index of one of the rows, or SIZE_MAX for none; it is
+ * set to the index that the row has afterwards.
+ *
+ * Returns true when the number of rows changed. */
+static bool
+wrap_add_rows(struct view *view, size_t from, int width, size_t *followed)
+{
+	size_t follow = *followed;
+	size_t count = view->lines - from;
+	struct line *lines = count ? malloc(count * sizeof(*lines)) : NULL;
+	size_t i;
+
+	if (!lines) {
+		return false;
+	}
+	memcpy(lines, &view->line[from], count * sizeof(*lines));
+	view->lines = from;
+
+	for (i = 0; i < count; i++) {
+		struct box *box = lines[i].data;
+		bool matched = lines[i].search_result;
+		/* Passing no size makes the new row take over the box. */
+		struct line *line = add_line_at(view, view->lines, box, lines[i].type, 0, false);
+		size_t row = view->lines - 1;
+
+		if (!line) {
+			free(box);
+			continue;
+		}
+		/* The row may show something else on the screen by now. */
+		*line = lines[i];
+		line->dirty = line->cleareol = 1;
+		if (from + i == follow) {
+			*followed = row;
+		}
+
+		if (width && !wrap_line(view, row, width)) {
+			width = 0;
+		}
+		/* Keep the search results on the rows that show them. */
+		for (; matched && *view->grep && row < view->lines; row++) {
+			view->line[row].search_result = view->ops->grep(view, &view->line[row]);
+		}
+	}
+	free(lines);
+
+	return view->lines != from + count;
+}
+
+/* The number of bytes of its line that the row `line` draws. */
+static size_t
+wrap_row_length(const struct line *line)
+{
+	const struct box *box = line->data;
+
+	return box->wrap_at ? box->wrap_at : box_text_length(box);
+}
+
 /* Wrap the lines from row `from` on to `width` columns, or make each of
- * them a single row when `width` is 0.  Row `from` must be the first row of
- * a line.  Out of memory, lines are left as single rows, and lines that
- * can't be kept at all are dropped.
+ * them a single row when `width` is 0, which can't fail.  Row `from` must be
+ * the first row of a line.  The selection stays on the text that it is on.
  *
  * Returns true when rows were added or removed. */
 static bool
 wrap_rows(struct view *view, size_t from, int width)
 {
-	size_t old_lines = view->lines - from;
 	size_t selected = view->pos.lineno;
 	bool has_selected = from <= selected && selected < view->lines;
-	size_t new_selected = selected;
-	bool changed = false;
-	struct line *old;
-	size_t i, next;
+	size_t followed = SIZE_MAX;	/* The first row of the selected line. */
+	size_t selected_byte = 0;	/* The byte of that line at which the selected row begins. */
+	bool changed;
 
-	if (!old_lines) {
+	if (from >= view->lines) {
 		return false;
 	}
 	assert(!view->line[from].wrapped);
 
-	old = malloc(old_lines * sizeof(*old));
-	if (!old) {
-		return false;
-	}
-	memcpy(old, &view->line[from], old_lines * sizeof(*old));
-	view->lines = from;
 	if (has_selected) {
-		selected = line_first_row(&old[selected - from]) - old;
-	}
+		const struct line *row = line_first_row(&view->line[selected]);
 
-	for (i = 0; i < old_lines; i = next) {
-		struct box *box = old[i].data;
-		bool matched = old[i].search_result;
-		struct line *line;
-		size_t first;
-
-		for (next = i + 1; next < old_lines && old[next].wrapped; next++) {
-			matched |= old[next].search_result;
-			free(old[next].data);
-			view->custom_lines--;
-			changed = true;
-		}
-
-		/* Passing no size makes the new row take over the box. */
-		line = add_line_at(view, view->lines, box, old[i].type, 0, false);
-		if (!line) {
-			free(box);
-			changed = true;
-			continue;
-		}
-		/* The row may show something else on the screen by now. */
-		*line = old[i];
-		line->dirty = line->cleareol = 1;
-		box->wrap_at = 0;
-		first = view->lines - 1;
-		if (has_selected && i == selected) {
-			new_selected = first;
-		}
-
-		if (width && !wrap_line(view, first, width)) {
-			width = 0;
-		}
-		if (view->lines > first + 1) {
-			changed = true;
-		}
-
-		/* Keep the search results on the rows that show them. */
-		for (; matched && *view->grep && first < view->lines; first++) {
-			view->line[first].search_result = view->ops->grep(view, &view->line[first]);
+		followed = row - view->line;
+		for (; row < &view->line[selected]; row++) {
+			selected_byte += wrap_row_length(row);
 		}
 	}
-	free(old);
 
+	changed = wrap_remove_rows(view, from, &followed) > 0;
+	if (width && wrap_add_rows(view, from, width, &followed)) {
+		changed = true;
+	}
 	if (!changed) {
 		return false;
 	}
@@ -220,12 +278,17 @@ wrap_rows(struct view *view, size_t from, int width)
 		view_column_info_update(view, &view->line[view->lines - 1]);
 	}
 	if (has_selected) {
-		/* Keep the selected line on the row of the screen that its
-		 * first row was on. */
-		unsigned long screen_row = selected + from > view->pos.offset
-					 ? selected + from - view->pos.offset : 0;
+		/* Select the row that now has the byte at which the selected
+		 * row began, on the same row of the screen. */
+		unsigned long screen_row = selected > view->pos.offset ? selected - view->pos.offset : 0;
+		size_t row = followed;
 
-		goto_view_line(view, new_selected > screen_row ? new_selected - screen_row : 0, new_selected);
+		while (row + 1 < view->lines && view->line[row + 1].wrapped &&
+		       selected_byte >= wrap_row_length(&view->line[row])) {
+			selected_byte -= wrap_row_length(&view->line[row]);
+			row++;
+		}
+		goto_view_line(view, row > screen_row ? row - screen_row : 0, row);
 	}
 	/* The search results are numbered by row. */
 	reset_search(view);
@@ -269,7 +332,9 @@ wrap_view(struct view *view)
 void
 wrap_view_again(struct view *view)
 {
-	/* Lines that are not wrapped stay as they are. */
+	/* A view with a wrap_width of 0 has no line to wrap again.  When
+	 * its lines are to be wrapped after all, wrap_view() sees that the
+	 * width has changed. */
 	if (view->wrap_width) {
 		view->wrap_width = -1;
 	}
@@ -281,8 +346,8 @@ wrap_line_changed(struct view *view, struct line *line)
 	const struct box *box = line->data;
 	size_t length = box_text_length(box);
 
-	assert(!line->wrapped);
-	/* A line that wasn't wrapped yet gets wrapped as it is now. */
+	assert(view_has_line(view, line) && !line->wrapped);
+	/* wrap_view() has not seen the line yet, and will take it as it is. */
 	if (line - view->line >= view->wrapped_rows) {
 		return;
 	}

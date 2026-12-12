@@ -153,8 +153,9 @@ set diff-view = line-number:yes,interval=1 text:yes" \
 [diff] Changes to 'src/a-directory-with-a-lon 100%
 EOT
 
-# The name that "git describe" gives is added to the "Refs:" line after
-# the diff has been read and wrapped, and the line is wrapped again.
+# The name that "git describe --tags" gives is added to the "Refs:" line
+# after the diff has been read and wrapped.  The line then takes a second
+# row, and the rows below it move down.
 test_case wrap-appended-ref \
 	--before='git tag a-tag-with-a-name-that-is-rather-long HEAD^' \
 	--after='git tag -d a-tag-with-a-name-that-is-rather-long' \
@@ -184,6 +185,78 @@ index ad2a8e0..eff3a17 100644
  int main(void) {
         if (ready) {
 [diff] f77d4854056c2fae2bedd70de146ae08330d6b4 68%
+EOT
+
+# The same when the "Refs:" line takes two rows before the name is added,
+# and three after.
+test_case wrap-appended-ref-to-wrapped-line \
+	--before='git tag a-tag-with-a-name-that-is-rather-long HEAD^
+git branch a-branch-with-a-name-that-is-rather-long' \
+	--after='git tag -d a-tag-with-a-name-that-is-rather-long
+git branch -D a-branch-with-a-name-that-is-rather-long' \
+	--tigrc="$tigrc" \
+	--args='show' \
+	<<EOT
+commit f77d4854056c2fae2bedd70de146ae08330d6b4c
+Refs: [master],
+↪[a-branch-with-a-name-that-is-rather-long],
+↪a-tag-with-a-name-that-is-rather-long-1-gf77d485
+Author:     Committer <c.ommitter@example.net>
+AuthorDate: Sun Feb 22 11:53:40 2009 +0000
+Commit:     Committer <c.ommitter@example.net>
+CommitDate: Sun Feb 22 11:53:40 2009 +0000
+ 
+    Second commit with a subject that is long
+↪enough to need wrapping in a narrow view
+---
+ src/a-directory-with-a-long-name/main.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+ 
+diff --git a/src/a-directory-with-a-long-name/
+↪main.c b/src/a-directory-with-a-long-name/main.c
+index ad2a8e0..eff3a17 100644
+--- a/src/a-directory-with-a-long-name/main.c
++++ b/src/a-directory-with-a-long-name/main.c
+@@ -1,6 +1,6 @@
+ int main(void) {
+[diff] f77d4854056c2fae2bedd70de146ae08330d6b4 66%
+EOT
+
+# When lines are wrapped again, the selection stays on the text that it is
+# on: here on the last row of the added line, which the line-number column
+# makes begin three characters earlier.
+test_case wrap-keep-selected-row \
+	--tigrc="$tigrc" \
+	--args='show' \
+	--script=':/shipping
+:toggle line-number
+:save-view wrap-keep-selected-row.view' \
+	--after='grep "^Position" "$HOME/wrap-keep-selected-row.view" > "$HOME/wrap-keep-selected-row.position"' \
+	--assert-equals='wrap-keep-selected-row.position=Position: offset=22 column=0 lineno=33' \
+	<<EOT
+   │ index ad2a8e0..eff3a17 100644
+ 15│ --- a/src/a-directory-with-a-long-name/main.c
+   │ +++ b/src/a-directory-with-a-long-name/main.c
+   │ @@ -1,6 +1,6 @@
+   │  int main(void) {
+   │         if (ready) {
+ 20│ -               return compute_total(items,
+   │ ↪tax_rate, discount, "a string literal that
+   │ ↪is rather long", other);
+   │ +               return compute_total(items,
+   │ ↪tax_rate, discount, "a string literal that
+   │ ↪is rather long", other, shipping);
+   │         }
+   │ -       return 0;
+   │ +       return 1;
+ 25│  }
+ 
+ 
+ 
+ 
+ 
+ 
+[diff] Changes to 'src/a-directory-with-a-lon 100%
 EOT
 
 # Toggling the option takes effect in place.
