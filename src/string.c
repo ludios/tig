@@ -458,7 +458,7 @@ utf8_wrap_length(const char *text, size_t length, int max_width, int next_max_wi
 	size_t pos = 0;
 	size_t break_pos = 0;	/* The last place where a break is allowed; 0 for none. */
 	int break_width = 0;	/* The width of the text before break_pos. */
-	size_t full_pos = 0;	/* The first character that the row has no room for; 0 for none yet. */
+	size_t full_pos = 0;	/* Where the first character that doesn't fit on the row begins; 0 for none yet. */
 	int width = 0;
 
 	/* Most lines are short.  A byte takes up one column at most, unless
@@ -484,30 +484,39 @@ utf8_wrap_length(const char *text, size_t length, int max_width, int next_max_wi
 		if (c == '\t') {
 			char_width = tab_size - (width % tab_size);
 		}
-		if (pos > 0 && wrap_can_break(prev_class, c, class)) {
+		/* A character that doesn't take a column, such as a combining
+		 * accent, stays with the character before it. */
+		if (pos > 0 && char_width > 0 && wrap_can_break(prev_class, c, class)) {
 			if (full_pos) {
-				/* The word that the row has no room for ends
+				/* The word that doesn't fit on the row ends
 				 * here, and fits on the next row. */
 				return break_pos;
 			}
 			break_pos = pos;
 			break_width = width;
 		}
-		if (pos > 0 && !full_pos && width + char_width > max_width) {
-			if (!break_pos) {
-				return pos;
+		/* Whitespace that doesn't fit stays on the row, where it
+		 * isn't drawn: a row doesn't begin with the space between two
+		 * words, and such a space doesn't make a word too wide. */
+		if (c != ' ' && c != '\t') {
+			if (pos > 0 && !full_pos && width + char_width > max_width) {
+				if (!break_pos) {
+					return pos;
+				}
+				full_pos = pos;
 			}
-			full_pos = pos;
-		}
-		/* A word that is too wide for a row of its own gets split
-		 * anyway, so let it start on this row. */
-		if (full_pos && width + char_width - break_width > next_max_width) {
-			return full_pos;
+			/* A word that is too wide for a row of its own gets
+			 * split anyway, so let it start on this row. */
+			if (full_pos && width + char_width - break_width > next_max_width) {
+				return full_pos;
+			}
 		}
 
 		width += char_width;
 		pos += bytes;
-		prev_class = class;
+		if (char_width > 0) {
+			prev_class = class;
+		}
 	}
 
 	return full_pos ? break_pos : length;

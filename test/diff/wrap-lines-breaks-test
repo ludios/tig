@@ -1,0 +1,64 @@
+#!/bin/sh
+#
+# Where wrap-lines breaks a line.
+
+. libtest.sh
+. libgit.sh
+
+export COLUMNS=20
+export LINES=24
+
+tigrc <<EOT
+set wrap-lines = yes
+set line-graphics = utf-8
+EOT
+
+steps '
+	:save-display breaks.screen
+'
+
+{
+	# A space that doesn't fit stays on its row, and isn't drawn.
+	printf '%s\n' 'aaaaaaaaaaaaaaaaaaaa bbb'
+	# A word that fits on the next row is not split.
+	printf '%s\n' 'cccc ddddddddddddddddddd ee'
+	# A word that is too wide for a row starts on the current row.
+	printf '%s\n' 'f 0123456789012345678901234567890123456789'
+	# Opening punctuation goes with what follows it, closing punctuation
+	# with what precedes it.
+	printf '%s\n' 'return call(argument, (other + 1));'
+	# A combining accent stays with the comma before it.
+	printf 'gggggggggggggggggg,\314\201hij\n'
+	# Wide characters can be broken between any two.
+	printf '\344\270\255\346\226\207\344\270\255\346\226\207\344\270\255\346\226\207\344\270\255\346\226\207\344\270\255\346\226\207\344\270\255\346\226\207\n'
+	# Tab stops count from where the text of a row begins.
+	printf 'kl\tmn\top\tqr\tst\n'
+} > input
+
+test_tig < input
+
+assert_equals 'breaks.screen' strict <<EOT
+aaaaaaaaaaaaaaaaaaaa
+↪bbb
+cccc
+↪ddddddddddddddddddd
+↪ee
+f 012345678901234567
+↪8901234567890123456
+↪789
+return call
+↪(argument, (other +
+↪1));
+gggggggggggggggggg,́
+↪hij
+中文中文中文中文中文
+↪中文
+kl      mn      op
+↪qr      st
+ 
+ 
+ 
+ 
+ 
+[pager] - line  100%
+EOT

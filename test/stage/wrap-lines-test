@@ -103,10 +103,10 @@ index aa18d0a..a963a8d 100644
 --- a/file
 +++ b/file
 @@ -1,7 +1,7 @@
--one: the quick brown fox jumps over
-↪the lazy dog
-+one: the quick brown fox jumps over
-↪the lazy cat
+-one: the quick brown fox jumps over the
+↪lazy dog
++one: the quick brown fox jumps over the
+↪lazy cat
  two
  three: the quick brown fox jumps over
 ↪the lazy dog
@@ -135,10 +135,10 @@ index 5b08909..a963a8d 100644
 --- a/file
 +++ b/file
 @@ -1,8 +1,7 @@
--one: the quick brown fox jumps over
-↪the lazy dog
-+one: the quick brown fox jumps over
-↪the lazy cat
+-one: the quick brown fox jumps over the
+↪lazy dog
++one: the quick brown fox jumps over the
+↪lazy cat
  two
  three: the quick brown fox jumps over
 ↪the lazy dog
@@ -168,10 +168,10 @@ index 5b08909..a963a8d 100644
 --- a/file
 +++ b/file
 @@ -1,4 +1,4 @@
--one: the quick brown fox jumps over
-↪the lazy dog
-+one: the quick brown fox jumps over
-↪the lazy cat
+-one: the quick brown fox jumps over the
+↪lazy dog
++one: the quick brown fox jumps over the
+↪lazy cat
  two
  three: the quick brown fox jumps over
 ↪the lazy dog
@@ -198,8 +198,8 @@ diff --git a/file b/file
 index f3b9fbb..a963a8d 100644
 --- a/file
 +++ b/file
-@@ -2,7 +2,6 @@ one: the quick brown
-↪fox jumps over the lazy cat
+@@ -2,7 +2,6 @@ one: the quick brown fox
+↪jumps over the lazy cat
  two
  three: the quick brown fox jumps over
 ↪the lazy dog

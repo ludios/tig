@@ -232,7 +232,7 @@ test_case wrap-keep-selected-row \
 :toggle line-number
 :save-view wrap-keep-selected-row.view' \
 	--after='grep "^Position" "$HOME/wrap-keep-selected-row.view" > "$HOME/wrap-keep-selected-row.position"' \
-	--assert-equals='wrap-keep-selected-row.position=Position: offset=22 column=0 lineno=33' \
+	--assert-equals='wrap-keep-selected-row.position=Position: offset=21 column=0 lineno=32' \
 	<<EOT
    │ index ad2a8e0..eff3a17 100644
  15│ --- a/src/a-directory-with-a-long-name/main.c
@@ -344,11 +344,11 @@ index ad2a8e0..eff3a17 100644
  int main(void) {
   if (ready) {
 -   return compute_total(items, tax_rate,
-↪discount, "a string literal that is rather
-↪long", other);
+↪discount, "a string literal that is rather long",
+↪other);
 +   return compute_total(items, tax_rate,
-↪discount, "a string literal that is rather
-↪long", other, shipping);
+↪discount, "a string literal that is rather long",
+↪other, shipping);
   }
 - return 0;
 + return 1;

@@ -146,8 +146,9 @@ size_t utf8_length(const char **start, int max_bytes, size_t skip, int *width, s
  * columns from the start of the row.
  *
  * The break comes between words where that is possible, and within a word
- * that is too wide for a row.  A row takes at least one character, even one
- * that is wider than the row.
+ * that is too wide for a row.  Spaces and tabs that don't fit at the end of
+ * a row stay on that row, to be clipped when the row is drawn.  A row takes
+ * at least one character, even one that is wider than the row.
  *
  * Returns the number of bytes of `text` that go on the row: `length` when
  * all of it fits. */

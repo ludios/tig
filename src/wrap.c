@@ -55,6 +55,12 @@ wrap_first_row_length(const struct line *line, size_t length, int width)
 	 * therefore has tab stops of its own. */
 	size_t graph = line->graph_indent ? MIN(get_graph_indent(box->text), length) : 0;
 
+	/* A graph that doesn't leave room for a character of any width has
+	 * the row to itself. */
+	if (graph < length && width - (int) graph < 2) {
+		return graph;
+	}
+
 	return graph + utf8_wrap_length(box->text + graph, length - graph,
 					width - (int) graph, width - 1, opt_tab_size);
 }
