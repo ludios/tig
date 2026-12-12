@@ -250,6 +250,39 @@ index ad2a8e0..eff3a17 100644
 [diff] Changes to 'src/a-directory-with-a-lon 100%
 EOT
 
+# Later rows of wrapped lines do not count as lines of the file, and the
+# file is found although the lines that name it are wrapped.
+test_case wrap-file-line-number \
+	--tigrc="$tigrc" \
+	--args='show' \
+	--script=':/return 1
+:!echo %(lineno) %(file) %(text)' \
+	<<EOT
+5 src/a-directory-with-a-long-name/main.c +
+↪return 1;
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+[pager] echo 5 src/a-directory-with-a-long-na 100%
+EOT
+
 # A match in a later row of a line is found at that row.
 test_case wrap-search-later-row \
 	--tigrc="$tigrc" \

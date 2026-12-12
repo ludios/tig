@@ -627,7 +627,7 @@ stage_request(struct view *view, enum request request, struct line *line)
 		}
 
 		if (stage_line_type == LINE_STAT_UNTRACKED) {
-			open_editor(stage_status.new.name, (line - view->line) + 1);
+			open_editor(stage_status.new.name, line->lineno);
 		} else {
 			open_editor(stage_status.new.name, diff_get_lineno(view, line, false));
 		}

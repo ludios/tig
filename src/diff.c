@@ -694,7 +694,7 @@ diff_find_header_from_stat(struct view *view, struct line *line)
 		int file_number = 0;
 
 		while (view_has_line(view, line) && line->type == LINE_DIFF_STAT) {
-			file_number++;
+			file_number += !line->wrapped;
 			line--;
 		}
 
@@ -777,7 +777,9 @@ diff_restore_line(struct view *view, struct diff_state *state)
 	while ((line = find_next_line_by_type(view, line, LINE_DIFF_CHUNK))) {
 		unsigned int lineno = diff_get_lineno(view, line, false);
 
-		for (line++; view_has_line(view, line) && line->type != LINE_DIFF_CHUNK; line++) {
+		for (line++; view_has_line(view, line) && (line->wrapped || line->type != LINE_DIFF_CHUNK); line++) {
+			if (line->wrapped)
+				continue;
 			if (lineno == state->lineno) {
 				unsigned long lineno = line - view->line;
 				unsigned long offset = lineno - (state->pos.lineno - state->pos.offset);
@@ -918,6 +920,8 @@ diff_get_lineno(struct view *view, struct line *line, bool old)
 	unsigned int lineno;
 	struct chunk_header chunk_header;
 
+	line = line_first_row(line);
+
 	/* Verify that we are after a diff header and one of its chunks */
 	header = find_prev_line_by_type(view, line, LINE_DIFF_HEADER);
 	chunk = find_prev_line_by_type(view, line, LINE_DIFF_CHUNK);
@@ -935,8 +939,10 @@ diff_get_lineno(struct view *view, struct line *line, bool old)
 	lineno = old ? chunk_header.old.position : chunk_header.new.position;
 
 	for (chunk++; chunk < line; chunk++)
-		if (old ? chunk->type != LINE_DIFF_ADD && chunk->type != LINE_DIFF_ADD2
-			: chunk->type != LINE_DIFF_DEL && chunk->type != LINE_DIFF_DEL2)
+		if (chunk->wrapped)
+			continue;
+		else if (old ? chunk->type != LINE_DIFF_ADD && chunk->type != LINE_DIFF_ADD2
+			     : chunk->type != LINE_DIFF_DEL && chunk->type != LINE_DIFF_DEL2)
 			lineno++;
 
 	return lineno;
@@ -982,7 +988,9 @@ diff_trace_origin(struct view *view, enum request request, struct line *line)
 	}
 
 	for (chunk += 1; chunk < line; chunk++) {
-		if (chunk->type == LINE_DIFF_ADD) {
+		if (chunk->wrapped) {
+			continue;
+		} else if (chunk->type == LINE_DIFF_ADD) {
 			lineno += chunk_marker == '+';
 		} else if (chunk->type == LINE_DIFF_DEL) {
 			lineno += chunk_marker == '-';
