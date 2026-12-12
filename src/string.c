@@ -391,6 +391,128 @@ utf8_length(const char **start, int max_chars, size_t skip, int *width, size_t m
 	return string - *start;
 }
 
+/* How a character lets a line be broken next to it.  The classes and the
+ * rule in wrap_can_break() are those of VS Code's word wrapping. */
+enum wrap_class {
+	WRAP_NONE,
+	WRAP_BEFORE,		/* Opening punctuation: a row may begin with it. */
+	WRAP_AFTER,		/* Whitespace, closing punctuation: a row may end with it. */
+	WRAP_IDEOGRAPHIC,	/* Han and kana: a row may begin or end with it. */
+};
+
+static enum wrap_class
+wrap_class(utf8proc_int32_t c)
+{
+	/* VS Code's defaults for wordWrapBreakAfterCharacters and
+	 * wordWrapBreakBeforeCharacters, less the kana, which are ideographic.
+	 * The ASCII ones are in the switch below. */
+	static const char other_after[] = "¢°′″‰℃、。｡､￠，．：；？！％･ㇰㇱㇲㇳㇴㇵㇶㇷㇸㇹㇺㇻㇼㇽㇾㇿ々〻ｧｨｩｪｫｬｭｮｯｰ”〉》」』】〕）］｝｣";
+	static const char other_before[] = "‘“〈《「『【〔（［｛｢£¥＄￡￥＋";
+	char encoded[5] = "";
+
+	switch (c) {
+	case ' ': case '\t': case '}': case ')': case ']': case '?':
+	case '|': case '/': case '&': case '.': case ',': case ';':
+		return WRAP_AFTER;
+	case '(': case '[': case '{': case '+':
+		return WRAP_BEFORE;
+	}
+	if (c < 0x80) {
+		return WRAP_NONE;
+	}
+	if ((c >= 0x3040 && c <= 0x30ff) || (c >= 0x3400 && c <= 0x4dbf) || (c >= 0x4e00 && c <= 0x9fff)) {
+		return WRAP_IDEOGRAPHIC;
+	}
+	/* UTF-8 is self-synchronizing, so the bytes of one character are only
+	 * found in a list where the list has that character. */
+	if (utf8proc_encode_char(c, (utf8proc_uint8_t *) encoded) < 1) {
+		return WRAP_NONE;
+	}
+	if (strstr(other_after, encoded)) {
+		return WRAP_AFTER;
+	}
+	if (strstr(other_before, encoded)) {
+		return WRAP_BEFORE;
+	}
+	return WRAP_NONE;
+}
+
+/* Whether a line may be broken between a character of class `prev` and the
+ * character `c`, of class `class`, that follows it. */
+static bool
+wrap_can_break(enum wrap_class prev, utf8proc_int32_t c, enum wrap_class class)
+{
+	if (c == ' ') {
+		return false;
+	}
+	return (prev == WRAP_AFTER && class != WRAP_AFTER)
+	    || (prev != WRAP_BEFORE && class == WRAP_BEFORE)
+	    || (prev == WRAP_IDEOGRAPHIC && class != WRAP_AFTER)
+	    || (class == WRAP_IDEOGRAPHIC && prev != WRAP_BEFORE);
+}
+
+size_t
+utf8_wrap_length(const char *text, size_t length, int max_width, int next_max_width, int tab_size)
+{
+	enum wrap_class prev_class = WRAP_NONE;
+	size_t pos = 0;
+	size_t break_pos = 0;	/* The last place where a break is allowed; 0 for none. */
+	int break_width = 0;	/* The width of the text before break_pos. */
+	size_t full_pos = 0;	/* The first character that the row has no room for; 0 for none yet. */
+	int width = 0;
+
+	/* Most lines are short.  A byte takes up one column at most, unless
+	 * it is a tab. */
+	if (max_width > 0 && length <= (size_t) max_width) {
+		size_t tabs = 0;
+
+		for (pos = 0; pos < length; pos++) {
+			tabs += text[pos] == '\t';
+		}
+		if (length + tabs * (tab_size - 1) <= (size_t) max_width) {
+			return length;
+		}
+		pos = 0;
+	}
+
+	while (pos < length) {
+		utf8proc_int32_t c;
+		int char_width;
+		size_t bytes = utf8_decode_drawn(text + pos, length - pos, &c, &char_width);
+		enum wrap_class class = wrap_class(c);
+
+		if (c == '\t') {
+			char_width = tab_size - (width % tab_size);
+		}
+		if (pos > 0 && wrap_can_break(prev_class, c, class)) {
+			if (full_pos) {
+				/* The word that the row has no room for ends
+				 * here, and fits on the next row. */
+				return break_pos;
+			}
+			break_pos = pos;
+			break_width = width;
+		}
+		if (pos > 0 && !full_pos && width + char_width > max_width) {
+			if (!break_pos) {
+				return pos;
+			}
+			full_pos = pos;
+		}
+		/* A word that is too wide for a row of its own gets split
+		 * anyway, so let it start on this row. */
+		if (full_pos && width + char_width - break_width > next_max_width) {
+			return full_pos;
+		}
+
+		width += char_width;
+		pos += bytes;
+		prev_class = class;
+	}
+
+	return full_pos ? break_pos : length;
+}
+
 int
 utf8_width_of(const char *text, int max_bytes, int max_width)
 {

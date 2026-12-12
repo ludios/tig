@@ -138,6 +138,21 @@ unsigned long utf8_to_unicode(const char *string, size_t length);
  * Returns the number of bytes to output from string to satisfy max_width. */
 size_t utf8_length(const char **start, int max_bytes, size_t skip, int *width, size_t max_width, int *trimmed, bool reserve, int tab_size);
 
+/* Finds where to break a line that is wrapped over several rows of the
+ * screen.  `text` is what is left of the line, in `length` bytes, and gets
+ * drawn from the start of a row that has room for `max_width` columns; the
+ * row after it has room for `next_max_width` columns.  Characters are
+ * measured as string_expand() draws them, with tab stops every `tab_size`
+ * columns from the start of the row.
+ *
+ * The break comes between words where that is possible, and within a word
+ * that is too wide for a row.  A row takes at least one character, even one
+ * that is wider than the row.
+ *
+ * Returns the number of bytes of `text` that go on the row: `length` when
+ * all of it fits. */
+size_t utf8_wrap_length(const char *text, size_t length, int max_width, int next_max_width, int tab_size);
+
 int utf8_width_of(const char *text, int max_bytes, int max_width);
 #define utf8_width_max(text, width) utf8_width_of(text, -1, width)
 #define utf8_width(text) utf8_width_max(text, -1)
