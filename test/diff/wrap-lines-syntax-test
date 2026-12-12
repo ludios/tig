@@ -153,6 +153,39 @@ set diff-view = line-number:yes,interval=1 text:yes" \
 [diff] Changes to 'src/a-directory-with-a-lon 100%
 EOT
 
+# The name that "git describe" gives is added to the "Refs:" line after
+# the diff has been read and wrapped, and the line is wrapped again.
+test_case wrap-appended-ref \
+	--before='git tag a-tag-with-a-name-that-is-rather-long HEAD^' \
+	--after='git tag -d a-tag-with-a-name-that-is-rather-long' \
+	--tigrc="$tigrc" \
+	--args='show' \
+	<<EOT
+commit f77d4854056c2fae2bedd70de146ae08330d6b4c
+Refs: [master],
+↪a-tag-with-a-name-that-is-rather-long-1-gf77d485
+Author:     Committer <c.ommitter@example.net>
+AuthorDate: Sun Feb 22 11:53:40 2009 +0000
+Commit:     Committer <c.ommitter@example.net>
+CommitDate: Sun Feb 22 11:53:40 2009 +0000
+ 
+    Second commit with a subject that is long
+↪enough to need wrapping in a narrow view
+---
+ src/a-directory-with-a-long-name/main.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+ 
+diff --git a/src/a-directory-with-a-long-name/
+↪main.c b/src/a-directory-with-a-long-name/main.c
+index ad2a8e0..eff3a17 100644
+--- a/src/a-directory-with-a-long-name/main.c
++++ b/src/a-directory-with-a-long-name/main.c
+@@ -1,6 +1,6 @@
+ int main(void) {
+        if (ready) {
+[diff] f77d4854056c2fae2bedd70de146ae08330d6b4 68%
+EOT
+
 # Toggling the option takes effect in place.
 test_case wrap-toggle-off \
 	--tigrc="$tigrc" \

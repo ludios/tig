@@ -51,7 +51,7 @@ void wrap_view_again(struct view *view);
 
 /* Tell that the text of `line` has changed.  `line` must be the first row
  * of its line.  When the line has to be wrapped again, the next wrap_view()
- * does that. */
+ * wraps all the lines again. */
 void wrap_line_changed(struct view *view, struct line *line);
 
 /* Make each line of `view` a single row again, until the next wrap_view().

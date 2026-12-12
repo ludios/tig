@@ -235,7 +235,7 @@ bool
 wrap_view(struct view *view)
 {
 	/* The rows from this one on were added since the last call, so
-	 * they were not drawn yet. */
+	 * they have not been drawn. */
 	size_t new_rows = view->wrapped_rows;
 	bool changed = false;
 	int width;
@@ -265,26 +265,28 @@ wrap_view(struct view *view)
 }
 
 void
-wrap_line_changed(struct view *view, struct line *line)
-{
-	const struct box *box = line->data;
-	size_t length = box_text_length(box);
-	size_t row = line - view->line;
-
-	assert(!line->wrapped);
-	if (!box->wrap_at &&
-	    (view->wrap_width <= 0 || wrap_first_row_length(line, length, view->wrap_width) == length)) {
-		return;
-	}
-	view->wrapped_rows = MIN(view->wrapped_rows, row);
-}
-
-void
 wrap_view_again(struct view *view)
 {
 	/* Lines that are not wrapped stay as they are. */
 	if (view->wrap_width) {
 		view->wrap_width = -1;
+	}
+}
+
+void
+wrap_line_changed(struct view *view, struct line *line)
+{
+	const struct box *box = line->data;
+	size_t length = box_text_length(box);
+
+	assert(!line->wrapped);
+	/* A line that wasn't wrapped yet gets wrapped as it is now. */
+	if (line - view->line >= view->wrapped_rows) {
+		return;
+	}
+	if (box->wrap_at ||
+	    (view->wrap_width > 0 && wrap_first_row_length(line, length, view->wrap_width) != length)) {
+		wrap_view_again(view);
 	}
 }
 
