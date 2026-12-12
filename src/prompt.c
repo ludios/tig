@@ -978,7 +978,7 @@ run_prompt_command(struct view *view, const char *argv[])
 		if (parse_int(&lineno, cmd, 0, view->lines) == SUCCESS) {
 			if (!lineno)
 				lineno = 1;
-			select_view_line(view, lineno - 1);
+			select_view_line(view, view_line_row(view, lineno));
 			report_clear();
 		} else {
 			report("Unable to parse '%s' as a line number", cmd);

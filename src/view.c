@@ -301,6 +301,31 @@ move_view(struct view *view, enum request request)
 	report_clear();
 }
 
+unsigned long
+view_line_row(struct view *view, unsigned long lineno)
+{
+	unsigned long low = 0;
+	unsigned long high = view->lines;
+
+	if (!view_has_flags(view, VIEW_WRAPPABLE)) {
+		return lineno ? lineno - 1 : 0;
+	}
+
+	/* Each row has the number of its line, so the numbers never go
+	 * down from one row to the next. */
+	while (low < high) {
+		unsigned long middle = low + (high - low) / 2;
+
+		if (view->line[middle].lineno < lineno) {
+			low = middle + 1;
+		} else {
+			high = middle;
+		}
+	}
+
+	return low;
+}
+
 void
 select_view_line(struct view *view, unsigned long lineno)
 {

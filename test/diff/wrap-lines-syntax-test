@@ -283,6 +283,40 @@ test_case wrap-file-line-number \
 [pager] echo 5 src/a-directory-with-a-long-na 100%
 EOT
 
+# ":<number>" goes to the line with that number, which is not the row
+# with that number once a line before it is wrapped.  Line 22 is the
+# closing brace of the "if".
+test_case wrap-goto-line \
+	--tigrc="$tigrc" \
+	--args='show' \
+	--script=':22
+:!echo %(text)' \
+	<<EOT
+        }
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+[pager] echo   } - line 1 of 1                100%
+EOT
+
 # A match in a later row of a line is found at that row.
 test_case wrap-search-later-row \
 	--tigrc="$tigrc" \

@@ -19,4 +19,4 @@ Loading a 12 MB diff with 40k lines wider than 100 columns (`git show 5294f798 1
 
 - Search highlights a match only within one row. A match that spans two rows is found, at the first row of its line, but isn't highlighted.
 - After a resize, the cursor goes to the first row of the line it was in.
-- In the blob view, `:<number>`, `%(lineno)`, edit and blame still count rows, so they are off after a wrapped line. The diff and stage views count lines.
+- `tig show +N` and the position restored after a reload are rows, not lines. `:<number>` and the blob view's line numbers are lines (`view_line_row()`).

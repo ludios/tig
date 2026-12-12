@@ -10,6 +10,9 @@ steps '
 	:/README.md
 	:view-blob
 	:save-display wrapped.screen
+	:3
+	:!echo %(lineno) %(text)
+	:save-display third-line.screen
 '
 
 tigrc <<EOF
@@ -21,7 +24,7 @@ git_init
 
 test_setup_work_dir()
 {
-	printf 'Как пуст, и вял, и ничтожен почти всякий прожитой день! Как мало следов оставляет он за собою! Как бессмысленно глупо пробежали эти часы за часами!\tИван Сергеевич Тургенев\n' >README.md
+	printf 'Как пуст, и вял, и ничтожен почти всякий прожитой день! Как мало следов оставляет он за собою! Как бессмысленно глупо пробежали эти часы за часами!\tИван Сергеевич Тургенев\nsecond\nthird\n' >README.md
 	git add README.md
 	git_commit -m "tomorrow"
 }
@@ -34,6 +37,35 @@ assert_equals 'wrapped.screen' <<EOF
 ↪оставляет он за собою! Как
 ↪бессмысленно глупо пробежали эти часы
 ↪за часами!      Иван Сергеевич Тургенев
+second
+third
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+[blob] README.md - line 1 of 3      100%
+EOF
+
+# A line is found by its number, whatever rows the lines before it take.
+assert_equals 'third-line.screen' <<EOF
+3 third
  
  
  
@@ -57,5 +89,9 @@ assert_equals 'wrapped.screen' <<EOF
  
  
  
-[blob] README.md - line 1 of 1      100%
+ 
+ 
+ 
+ 
+[pager] echo 3 third - line 1 of 1  100%
 EOF

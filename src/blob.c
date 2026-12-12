@@ -121,7 +121,7 @@ blob_read(struct view *view, struct buffer *buf, bool force_stop)
 {
 	if (!buf) {
 		if (view->env->goto_lineno > 0) {
-			select_view_line(view, view->env->goto_lineno);
+			select_view_line(view, view_line_row(view, view->env->goto_lineno + 1));
 			view->env->goto_lineno = 0;
 		}
 		return true;
@@ -138,7 +138,7 @@ blob_select(struct view *view, struct line *line)
 
 	if (state->file)
 		string_format(view->env->file, "%s", state->file);
-	view->env->lineno = view->pos.lineno + 1;
+	view->env->lineno = line->lineno;
 	string_ncopy(view->env->text, text, strlen(text));
 }
 
@@ -159,14 +159,14 @@ blob_request(struct view *view, enum request request, struct line *line)
 
 	case REQ_VIEW_BLAME:
 		string_ncopy(view->env->ref, state->commit, strlen(state->commit));
-		view->env->goto_lineno = line - view->line;
+		view->env->goto_lineno = line->lineno - 1;
 		return request;
 
 	case REQ_EDIT:
 		if (state->file)
-			open_editor(state->file, (line - view->line) + 1);
+			open_editor(state->file, line->lineno);
 		else
-			open_blob_editor(view->vid, basename(view->ref), (line - view->line) + 1);
+			open_blob_editor(view->vid, basename(view->ref), line->lineno);
 		return REQ_NONE;
 
 	default:
