@@ -56,6 +56,24 @@ struct stage_state {
 	struct diff_state diff;
 };
 
+/*
+ * The functions below make a patch from the lines of the view.  A line can
+ * be wrapped over several rows (see wrap.h): its first row holds the text of
+ * the whole line, and the rows after that one are not lines of the diff.
+ */
+
+/* The first row of the line that follows the line with the first row
+ * `line`, or `end` when that is the last line before `end`. */
+static struct line *
+stage_next_line(struct line *line, struct line *end)
+{
+	do {
+		line++;
+	} while (line < end && line->wrapped);
+
+	return line;
+}
+
 static inline bool
 stage_diff_done(struct line *line, struct line *end)
 {
@@ -73,7 +91,7 @@ stage_diff_write(struct io *io, struct line *line, struct line *end)
 		if (!io_write(io, text, strlen(text)) ||
 		    !io_write(io, "\n", 1))
 			return false;
-		line++;
+		line = stage_next_line(line, end);
 		if (stage_diff_done(line, end))
 			break;
 	}
@@ -107,7 +125,7 @@ stage_diff_range_write(struct io *io, bool staged,
 		if (data && !io_printf(io, "%s%s\n", prefix, data))
 			return false;
 
-		line++;
+		line = stage_next_line(line, end);
 		if (stage_diff_done(line, end))
 			break;
 	}
@@ -134,7 +152,7 @@ stage_apply_line(struct io *io, struct line *diff_hdr, struct line *chunk, struc
 	       io_printf(io, "@@ -%lu,%lu +%lu,%lu @@\n",
 		       header.old.position, header.old.lines,
 		       header.new.position, header.new.lines) &&
-	       stage_diff_range_write(io, staged, chunk + 1, single, single, end);
+	       stage_diff_range_write(io, staged, stage_next_line(chunk, end), single, single, end);
 }
 
 static bool
@@ -150,7 +168,7 @@ stage_apply_part(struct io *io, struct line *diff_hdr, struct line *chunk,
 		return false;
 
 	/* find beginning of the partial chunk */
-	for (first = NULL, line = chunk; line < current; line++) {
+	for (first = NULL, line = chunk; line < current; line = stage_next_line(line, current)) {
 		bool change;
 
 		change = (line->type == LINE_DIFF_DEL || line->type == LINE_DIFF_ADD);
@@ -163,7 +181,7 @@ stage_apply_part(struct io *io, struct line *diff_hdr, struct line *chunk,
 		first = current;
 	/* find the end of the partial chunk */
 	last = first;
-	for (line = first, diff = 0; line < end; line++)
+	for (line = first, diff = 0; line < end; line = stage_next_line(line, end))
 	{
 		if (line->type == LINE_DIFF_DEL) {
 			last = line;
@@ -188,7 +206,7 @@ stage_apply_part(struct io *io, struct line *diff_hdr, struct line *chunk,
 	       io_printf(io, "@@ -%lu,%lu +%lu,%lu @@\n",
 		       header.old.position, header.old.lines,
 		       header.new.position, header.new.lines) &&
-	       stage_diff_range_write(io, staged, chunk + 1, first, last, end);
+	       stage_diff_range_write(io, staged, stage_next_line(chunk, end), first, last, end);
 }
 
 static bool
@@ -303,7 +321,11 @@ stage_revert(struct view *view, struct line *line)
 		if (!prompt_yesno("Are you sure you want to revert changes?"))
 			return false;
 
-		if (!stage_apply_chunk(view, chunk, NULL, true, UPDATE_NORMAL)) {
+		/* A resize of the terminal during the prompt wraps the lines
+		 * again, which moves the rows. */
+		line = line_first_row(&view->line[view->pos.lineno]);
+		chunk = find_prev_line_by_type(view, line, LINE_DIFF_CHUNK);
+		if (!chunk || !stage_apply_chunk(view, chunk, NULL, true, UPDATE_NORMAL)) {
 			report("Failed to revert chunk");
 			return false;
 		}
@@ -414,6 +436,28 @@ stage_split_chunk(struct view *view, struct line *chunk_start)
 	} else {
 		report("The chunk cannot be split");
 	}
+}
+
+/* Split the chunk that `line`, the first row of the selected line, is in.
+ * stage_split_chunk() changes and inserts rows, taking each row for a line
+ * of the diff, so the lines are unwrapped for it. */
+static void
+stage_split_chunk_of_line(struct view *view, struct line *line)
+{
+	/* The row of the screen that the selected line begins on.  It gets
+	 * the line back: without the rows above it that unwrapping removes,
+	 * the line may have had to move up. */
+	unsigned long row = line - view->line;
+	unsigned long screen_row = row - MIN(row, view->pos.offset);
+
+	unwrap_view(view);
+	line = &view->line[view->pos.lineno];
+	stage_split_chunk(view, find_prev_line_by_type(view, line, LINE_DIFF_CHUNK));
+	wrap_view(view);
+
+	row = view->pos.lineno;
+	goto_view_line(view, row - MIN(row, screen_row), row);
+	redraw_view(view);
 }
 
 static bool
@@ -542,10 +586,8 @@ found_line:
 	return true;
 }
 
-/* Handle `request` for `line`.  For the requests that stage_request()
- * unwraps the view for, each row of the view is a line of the diff. */
 static enum request
-stage_request_unwrapped(struct view *view, enum request request, struct line *line)
+stage_request(struct view *view, enum request request, struct line *line)
 {
 	switch (request) {
 	case REQ_STATUS_UPDATE:
@@ -590,11 +632,11 @@ stage_request_unwrapped(struct view *view, enum request request, struct line *li
 
 	case REQ_STAGE_SPLIT_CHUNK:
 		if (stage_line_type == LINE_STAT_UNTRACKED ||
-		    !(line = find_prev_line_by_type(view, line, LINE_DIFF_CHUNK))) {
+		    !find_prev_line_by_type(view, line, LINE_DIFF_CHUNK)) {
 			report("No chunks to split in sight");
 			return REQ_NONE;
 		}
-		stage_split_chunk(view, line);
+		stage_split_chunk_of_line(view, line);
 		return REQ_NONE;
 
 	case REQ_EDIT:
@@ -673,30 +715,6 @@ stage_request_unwrapped(struct view *view, enum request request, struct line *li
 	refresh_view(view);
 
 	return REQ_NONE;
-}
-
-static enum request
-stage_request(struct view *view, enum request request, struct line *line)
-{
-	enum request result;
-
-	switch (request) {
-	case REQ_STATUS_UPDATE:
-	case REQ_STATUS_REVERT:
-	case REQ_STAGE_UPDATE_LINE:
-	case REQ_STAGE_UPDATE_PART:
-	case REQ_STAGE_SPLIT_CHUNK:
-		/* These make a patch from the rows of the view, or change
-		 * the rows, taking each row for a line of the diff. */
-		unwrap_view(view);
-		result = stage_request_unwrapped(view, request, &view->line[view->pos.lineno]);
-		if (wrap_view(view) && view_is_displayed(view))
-			redraw_view(view);
-		return result;
-
-	default:
-		return stage_request_unwrapped(view, request, line);
-	}
 }
 
 static void

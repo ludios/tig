@@ -18,10 +18,18 @@ steps '
 	:view-stage
 	:save-display unstaged.screen
 
+	:/three
+	:move-down
+	:save-view before-rejected.view
+	:stage-update-line
+	:save-view after-rejected.view
+
 	:/[+]five
 	:move-down
+	:save-view before-line-staged.view
 	:stage-update-line
 	:save-display line-staged.screen
+	:save-view after-line-staged.view
 
 	:/@@
 	:stage-split-chunk
@@ -29,6 +37,8 @@ steps '
 
 	:status-update
 	:save-display chunk-staged.screen
+
+	:status-update
 '
 
 git_init "$work_dir"
@@ -58,6 +68,30 @@ test_setup_work_dir()
 test_tig
 
 (cd "$work_dir" && git diff --cached) > staged.diff
+
+for view in before-rejected after-rejected before-line-staged after-line-staged; do
+	grep '^Position' "$view.view" > "$view.position"
+done
+
+# A request that is refused leaves the selection on its row: here on the
+# second row of the line "three".
+assert_equals 'before-rejected.position' <<EOT
+Position: offset=0 column=0 lineno=15
+EOT
+
+assert_equals 'after-rejected.position' <<EOT
+Position: offset=0 column=0 lineno=15
+EOT
+
+# After a line is staged, the view is loaded again, and the selection is
+# on the same row as before: here on the second row of the line "+five".
+assert_equals 'before-line-staged.position' <<EOT
+Position: offset=0 column=0 lineno=20
+EOT
+
+assert_equals 'after-line-staged.position' <<EOT
+Position: offset=0 column=0 lineno=20
+EOT
 
 assert_equals 'unstaged.screen' <<EOT
  file | 4 ++--
@@ -123,7 +157,9 @@ index 5b08909..a963a8d 100644
 [stage] Unstaged changes to 'file'  100%
 EOT
 
+# Splitting the chunk doesn't scroll the view.
 assert_equals 'chunk-split.screen' <<EOT
+ file | 3 +--
  1 file changed, 1 insertion(+), 2
 ↪deletions(-)
  
@@ -151,7 +187,6 @@ index 5b08909..a963a8d 100644
 ↪the lazy cat
  six
  seven
- 
 [stage] Unstaged changes to 'file'  100%
 EOT
 
@@ -187,18 +222,20 @@ index f3b9fbb..a963a8d 100644
 [stage] Unstaged changes to 'file'  100%
 EOT
 
+# The second "status-update" staged the chunk that was left, whose header
+# takes two rows.
 assert_equals 'staged.diff' <<EOT
 diff --git a/file b/file
-index aa18d0a..f3b9fbb 100644
+index aa18d0a..a963a8d 100644
 --- a/file
 +++ b/file
-@@ -1,7 +1,8 @@
+@@ -1,7 +1,7 @@
 -one: the quick brown fox jumps over the lazy dog
 +one: the quick brown fox jumps over the lazy cat
  two
  three: the quick brown fox jumps over the lazy dog
  four
- five: the quick brown fox jumps over the lazy dog
+-five: the quick brown fox jumps over the lazy dog
 +five: the quick brown fox jumps over the lazy cat
  six
  seven
