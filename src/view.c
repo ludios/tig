@@ -307,7 +307,8 @@ view_line_row(struct view *view, unsigned long lineno)
 	unsigned long low = 0;
 	unsigned long high = view->lines;
 
-	if (!view_has_flags(view, VIEW_WRAPPABLE)) {
+	/* Without wrapped lines, each row is a line. */
+	if (!view->wrap_width) {
 		return lineno ? lineno - 1 : 0;
 	}
 

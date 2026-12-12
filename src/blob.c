@@ -163,10 +163,11 @@ blob_request(struct view *view, enum request request, struct line *line)
 		return request;
 
 	case REQ_EDIT:
-		if (state->file)
+		if (state->file) {
 			open_editor(state->file, line->lineno);
-		else
+		} else {
 			open_blob_editor(view->vid, basename(view->ref), line->lineno);
+		}
 		return REQ_NONE;
 
 	default:

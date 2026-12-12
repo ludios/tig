@@ -1,0 +1,54 @@
+#!/bin/sh
+#
+# With wrap-lines, Enter on a match selects the line of the match in the
+# blob view, also when that view already shows the file.
+
+. libtest.sh
+. libgit.sh
+
+export COLUMNS=40
+export LINES=20
+
+tigrc <<EOT
+set wrap-lines = yes
+set vertical-split = no
+set line-graphics = utf-8
+EOT
+
+steps '
+	:2
+	:enter
+	:save-view first-match.view
+
+	:next
+	:save-view second-match.view
+'
+
+git_init
+
+test_setup_work_dir()
+{
+	printf '%s\n' \
+		'one: the quick brown fox jumps over the lazy dog, and then the dog jumps over the fox' \
+		'two: a match' \
+		'three' \
+		'four: a match' > file
+	git add file
+	git_commit -m "Initial commit"
+}
+
+test_tig grep match
+
+# The text of the selected row of the blob view.
+for match in first-match second-match; do
+	grep -A1 'selected=1' "$match.view" | grep 'text=' | sed 's/.*text=//' > "$match.selected"
+done
+
+assert_equals 'first-match.selected' <<EOT
+[two: a match]
+EOT
+
+# The blob view already shows the file.
+assert_equals 'second-match.selected' <<EOT
+[four: a match]
+EOT

@@ -274,9 +274,10 @@ struct view *get_view(int index);
 
 bool goto_view_line(struct view *view, unsigned long offset, unsigned long lineno);
 void select_view_line(struct view *view, unsigned long lineno);
-/* The row of `view` at which the line with the number `lineno`, counted
- * from 1, begins: `lineno` - 1, unless a line before it is wrapped.  Returns
- * the number of rows when the view has fewer lines than that. */
+/* The index of the row of `view` at which the line with the number `lineno`,
+ * counted from 1, begins: `lineno` - 1, unless a line before it is wrapped.
+ * When the view has fewer lines than that, the result is not the index of a
+ * row; select_view_line() then selects the last row. */
 unsigned long view_line_row(struct view *view, unsigned long lineno);
 void do_scroll_view(struct view *view, int lines);
 void scroll_view(struct view *view, enum request request);

@@ -180,7 +180,7 @@ grep_request(struct view *view, enum request request, struct line *line)
 		if (file_view->parent == view && file_view->prev == view &&
 		    state->last_file == grep->file && view_is_displayed(file_view)) {
 			if (*grep->text) {
-				select_view_line(file_view, grep->lineno);
+				select_view_line(file_view, view_line_row(file_view, grep->lineno + 1));
 				update_view_title(file_view);
 			}
 
