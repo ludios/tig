@@ -26,6 +26,7 @@
 #include "tig/main.h"
 #include "tig/stage.h"
 #include "tig/search.h"
+#include "tig/wrap.h"
 
 static struct status stage_status;
 static enum line_type stage_line_type;
@@ -430,21 +431,6 @@ stage_exists(struct view *view, struct status *status, enum line_type type)
 }
 
 static bool
-stage_chunk_is_wrapped(struct view *view, struct line *line)
-{
-	struct line *pos = find_prev_line_by_type(view, line, LINE_DIFF_HEADER);
-
-	if (!opt_wrap_lines || !pos)
-		return false;
-
-	for (; pos <= line; pos++)
-		if (pos->wrapped)
-			return true;
-
-	return false;
-}
-
-static bool
 find_deleted_line_in_head(struct view *view, struct line *line) {
 	struct io io;
 	struct buffer buffer;
@@ -556,8 +542,10 @@ found_line:
 	return true;
 }
 
+/* Handle `request` for `line`.  For the requests that stage_request()
+ * unwraps the view for, each row of the view is a line of the diff. */
 static enum request
-stage_request(struct view *view, enum request request, struct line *line)
+stage_request_unwrapped(struct view *view, enum request request, struct line *line)
 {
 	switch (request) {
 	case REQ_STATUS_UPDATE:
@@ -580,10 +568,6 @@ stage_request(struct view *view, enum request request, struct line *line)
 			report("Please select a change to stage");
 			return REQ_NONE;
 		}
-		if (stage_chunk_is_wrapped(view, line)) {
-			report("Staging is not supported for wrapped lines");
-			return REQ_NONE;
-		}
 		if (!stage_update(view, line, UPDATE_SINGLE_LINE))
 			return REQ_NONE;
 		break;
@@ -597,10 +581,6 @@ stage_request(struct view *view, enum request request, struct line *line)
 		}
 		if (line->type != LINE_DIFF_DEL && line->type != LINE_DIFF_ADD) {
 			report("Please select a change to stage");
-			return REQ_NONE;
-		}
-		if (stage_chunk_is_wrapped(view, line)) {
-			report("Staging is not supported for wrapped lines");
 			return REQ_NONE;
 		}
 		if (!stage_update(view, line, UPDATE_PART))
@@ -693,6 +673,30 @@ stage_request(struct view *view, enum request request, struct line *line)
 	refresh_view(view);
 
 	return REQ_NONE;
+}
+
+static enum request
+stage_request(struct view *view, enum request request, struct line *line)
+{
+	enum request result;
+
+	switch (request) {
+	case REQ_STATUS_UPDATE:
+	case REQ_STATUS_REVERT:
+	case REQ_STAGE_UPDATE_LINE:
+	case REQ_STAGE_UPDATE_PART:
+	case REQ_STAGE_SPLIT_CHUNK:
+		/* These make a patch from the rows of the view, or change
+		 * the rows, taking each row for a line of the diff. */
+		unwrap_view(view);
+		result = stage_request_unwrapped(view, request, &view->line[view->pos.lineno]);
+		if (wrap_view(view) && view_is_displayed(view))
+			redraw_view(view);
+		return result;
+
+	default:
+		return stage_request_unwrapped(view, request, line);
+	}
 }
 
 static void

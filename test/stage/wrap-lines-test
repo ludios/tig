@@ -1,0 +1,205 @@
+#!/bin/sh
+#
+# With wrap-lines, lines that take several rows can be staged like any
+# other, and the patches hold whole lines.
+
+. libtest.sh
+. libgit.sh
+
+export COLUMNS=40
+export LINES=30
+
+tigrc <<EOT
+set wrap-lines = yes
+set line-graphics = utf-8
+EOT
+
+steps '
+	:view-stage
+	:save-display unstaged.screen
+
+	:/[+]five
+	:move-down
+	:stage-update-line
+	:save-display line-staged.screen
+
+	:/@@
+	:stage-split-chunk
+	:save-display chunk-split.screen
+
+	:status-update
+	:save-display chunk-staged.screen
+'
+
+git_init "$work_dir"
+
+test_setup_work_dir()
+{
+	printf '%s\n' \
+		'one: the quick brown fox jumps over the lazy dog' \
+		'two' \
+		'three: the quick brown fox jumps over the lazy dog' \
+		'four' \
+		'five: the quick brown fox jumps over the lazy dog' \
+		'six' \
+		'seven' > file
+	git add file
+	git_commit -m "Initial commit"
+	printf '%s\n' \
+		'one: the quick brown fox jumps over the lazy cat' \
+		'two' \
+		'three: the quick brown fox jumps over the lazy dog' \
+		'four' \
+		'five: the quick brown fox jumps over the lazy cat' \
+		'six' \
+		'seven' > file
+}
+
+test_tig
+
+(cd "$work_dir" && git diff --cached) > staged.diff
+
+assert_equals 'unstaged.screen' <<EOT
+ file | 4 ++--
+ 1 file changed, 2 insertions(+), 2
+↪deletions(-)
+ 
+diff --git a/file b/file
+index aa18d0a..a963a8d 100644
+--- a/file
++++ b/file
+@@ -1,7 +1,7 @@
+-one: the quick brown fox jumps over
+↪the lazy dog
++one: the quick brown fox jumps over
+↪the lazy cat
+ two
+ three: the quick brown fox jumps over
+↪the lazy dog
+ four
+-five: the quick brown fox jumps over
+↪the lazy dog
++five: the quick brown fox jumps over
+↪the lazy cat
+ six
+ seven
+ 
+ 
+ 
+ 
+ 
+[stage] Press '<Enter>' to jump to  100%
+EOT
+
+assert_equals 'line-staged.screen' <<EOT
+ file | 3 +--
+ 1 file changed, 1 insertion(+), 2
+↪deletions(-)
+ 
+diff --git a/file b/file
+index 5b08909..a963a8d 100644
+--- a/file
++++ b/file
+@@ -1,8 +1,7 @@
+-one: the quick brown fox jumps over
+↪the lazy dog
++one: the quick brown fox jumps over
+↪the lazy cat
+ two
+ three: the quick brown fox jumps over
+↪the lazy dog
+ four
+-five: the quick brown fox jumps over
+↪the lazy dog
+ five: the quick brown fox jumps over
+↪the lazy cat
+ six
+ seven
+ 
+ 
+ 
+ 
+ 
+[stage] Unstaged changes to 'file'  100%
+EOT
+
+assert_equals 'chunk-split.screen' <<EOT
+ 1 file changed, 1 insertion(+), 2
+↪deletions(-)
+ 
+diff --git a/file b/file
+index 5b08909..a963a8d 100644
+--- a/file
++++ b/file
+@@ -1,4 +1,4 @@
+-one: the quick brown fox jumps over
+↪the lazy dog
++one: the quick brown fox jumps over
+↪the lazy cat
+ two
+ three: the quick brown fox jumps over
+↪the lazy dog
+ four
+@@ -2,7 +2,6 @@
+ two
+ three: the quick brown fox jumps over
+↪the lazy dog
+ four
+-five: the quick brown fox jumps over
+↪the lazy dog
+ five: the quick brown fox jumps over
+↪the lazy cat
+ six
+ seven
+ 
+[stage] Unstaged changes to 'file'  100%
+EOT
+
+assert_equals 'chunk-staged.screen' <<EOT
+ file | 1 -
+ 1 file changed, 1 deletion(-)
+ 
+diff --git a/file b/file
+index f3b9fbb..a963a8d 100644
+--- a/file
++++ b/file
+@@ -2,7 +2,6 @@ one: the quick brown
+↪fox jumps over the lazy cat
+ two
+ three: the quick brown fox jumps over
+↪the lazy dog
+ four
+-five: the quick brown fox jumps over
+↪the lazy dog
+ five: the quick brown fox jumps over
+↪the lazy cat
+ six
+ seven
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+[stage] Unstaged changes to 'file'  100%
+EOT
+
+assert_equals 'staged.diff' <<EOT
+diff --git a/file b/file
+index aa18d0a..f3b9fbb 100644
+--- a/file
++++ b/file
+@@ -1,7 +1,8 @@
+-one: the quick brown fox jumps over the lazy dog
++one: the quick brown fox jumps over the lazy cat
+ two
+ three: the quick brown fox jumps over the lazy dog
+ four
+ five: the quick brown fox jumps over the lazy dog
++five: the quick brown fox jumps over the lazy cat
+ six
+ seven
+EOT
