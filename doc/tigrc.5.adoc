@@ -374,7 +374,8 @@ The following variables can be set:
 	Wrap the lines that are too wide for their view, in the diff, stage,
 	log, blob and pager views. A line is broken between words where that
 	is possible, and each row after its first begins with "↪" (">" when
-	'line-graphics' is "ascii"). A wrapped line is still one line: the
+	'line-graphics' is "ascii", or when the character set of the terminal
+	is not UTF-8). A wrapped line is still one line: the
 	line-number column numbers it once, and it is staged as a whole. By
 	default, lines are not wrapped.
 

@@ -1,0 +1,32 @@
+#!/bin/sh
+#
+# A terminal whose character set is not UTF-8 can't draw the arrow that
+# marks the later rows of a wrapped line, so they are marked with ">".
+
+. libtest.sh
+. libgit.sh
+
+export LANG=C
+export LC_ALL=C
+export COLUMNS=20
+export LINES=6
+
+tigrc <<EOT
+set wrap-lines = yes
+EOT
+
+steps '
+	:save-display c-locale.screen
+'
+
+printf '%s\n' 'the quick brown fox jumps over the lazy dog' > input
+
+test_tig < input
+
+assert_equals 'c-locale.screen' strict <<EOT
+the quick brown fox
+>jumps over the lazy
+>dog
+ 
+[pager] - line  100%
+EOT

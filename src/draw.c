@@ -552,11 +552,15 @@ draw_commit_title(struct view *view, struct view_column *column, enum line_type 
 			column->opt.commit_title.overflow, 0);
 }
 
-/* What marks a row as a later row of a wrapped line, in its first column. */
+/* What marks a row as a later row of a wrapped line, at the start of its
+ * text.  Either marker takes one column. */
 static const char *
 wrap_marker(void)
 {
-	return opt_line_graphics == GRAPHIC_ASCII ? ">" : "↪";
+	/* opt_iconv_out converts to a character set that is not UTF-8. */
+	bool utf8 = opt_iconv_out == ICONV_NONE;
+
+	return utf8 && opt_line_graphics != GRAPHIC_ASCII ? "↪" : ">";
 }
 
 bool
