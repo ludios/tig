@@ -22,6 +22,7 @@
 #include "tig/draw.h"
 #include "tig/diff.h"
 #include "tig/watch.h"
+#include "tig/wrap.h"
 
 /*
  * Pager backend
@@ -94,11 +95,31 @@ pager_common_read(struct view *view, const char *data, enum line_type type, stru
 	return true;
 }
 
+/* With pager-autoscroll, scroll to the last line read, if the view showed
+ * the end of the input before that line was read. */
+static void
+pager_autoscroll(struct view *view)
+{
+	size_t last;	/* The first row of the last line read. */
+
+	if (!opt_pager_autoscroll || !view->lines) {
+		return;
+	}
+
+	/* The line may take several rows. */
+	if (wrap_view(view) && view_is_displayed(view)) {
+		redraw_view(view);
+	}
+	last = line_first_row(&view->line[view->lines - 1]) - view->line;
+	if (view->pos.offset + view->height == last) {
+		do_scroll_view(view, view->lines - last);
+	}
+}
+
 static bool
 pager_read(struct view *view, struct buffer *buf, bool force_stop)
 {
-	if (opt_pager_autoscroll && view->pos.offset + view->height == view->lines - 1)
-		do_scroll_view(view, 1);
+	pager_autoscroll(view);
 
 	if (!buf) {
 		if (!diff_done_highlight(view->private)) {
