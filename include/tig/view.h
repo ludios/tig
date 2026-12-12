@@ -155,8 +155,9 @@ struct view {
 	/* Wrapping; see wrap.h. */
 	int wrap_width;		/* Width that the lines are wrapped to; 0 when they are not wrapped;
 				 * -1 when they are to be wrapped again whatever the width. */
-	size_t wrapped_rows;	/* The number of rows at the last wrap_view(): the rows
-				 * from this index on are yet to be wrapped. */
+	size_t wrapped_rows;	/* The number of rows that wrap_view(), unwrap_view() or
+				 * reset_view() last left.  wrap_view() takes the rows from
+				 * this index on for lines added since. */
 
 	/* Drawing */
 	struct line *curline;	/* Line currently being drawn. */

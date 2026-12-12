@@ -1787,9 +1787,9 @@ add_line_at(struct view *view, unsigned long pos, const void *data, enum line_ty
 	}
 
 	if (pos < view->lines) {
-		/* A row put between rows that are wrapped already. */
-		if (pos < view->wrapped_rows)
-			wrap_view_again(view);
+		/* wrap_view() doesn't look for rows that were put between the
+		 * rows it has wrapped: see unwrap_view(). */
+		assert(!view->wrap_width || pos >= view->wrapped_rows);
 		view->lines++;
 		line = view->line + pos;
 		lineno = line->lineno;

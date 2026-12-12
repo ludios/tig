@@ -39,23 +39,26 @@
  * added or changed; it does nothing when the wrapping is already right.
  * Keeps the selected line selected.
  *
- * Returns true when rows were added or removed among those that were
- * there at the last call, in which case the whole view has to be drawn
- * again.  Rows that only came since then are marked as dirty. */
+ * Returns true when the whole view has to be drawn again: rows were added
+ * or removed, and not just for lines added since the last call.  Otherwise
+ * it is enough to draw the dirty rows. */
 bool wrap_view(struct view *view);
 
-/* Have the next wrap_view() wrap all the lines of `view` again.  For when
- * something else than the width of the view moves the breaks: the tab
- * size, say. */
+/* Have the next wrap_view() wrap all the lines of `view` again, if they are
+ * wrapped now.  For when something else than the width of the view moves
+ * the breaks: the tab size, say. */
 void wrap_view_again(struct view *view);
 
-/* Tell that the text of `line` has changed.  `line` must be the first row
- * of its line.  When the line has to be wrapped again, the next wrap_view()
- * wraps all the lines again. */
+/* Tell that the text of `line`, a line of `view`, has changed.  `line` must
+ * be the first row of its line.  If wrap_view() has wrapped the line, or the
+ * line no longer fits in one row, the next wrap_view() wraps all the lines
+ * of the view again. */
 void wrap_line_changed(struct view *view, struct line *line);
 
 /* Make each line of `view` a single row again, until the next wrap_view().
- * For code that changes or copies the lines of a view row by row. */
+ * For code that reads or changes the lines of a view row by row; only in
+ * such a view may add_line_at() put a row between others.  This can't
+ * fail. */
 void unwrap_view(struct view *view);
 
 #endif
