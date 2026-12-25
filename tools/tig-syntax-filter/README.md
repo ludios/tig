@@ -88,8 +88,8 @@ next to its own binary, via `$TIG_SYNTAX_DAEMON`, or on PATH) and add
   so a broken install still degrades fast.  Concurrent clients hitting a
   cold socket take a lock next to it so only one of them spawns.
 - `TIG_SYNTAX_DEADLINE_MS` — how long the daemon may go without completing
-  a frame while input is outstanding before the client falls back to the
-  raw diff (100–600000; default 60000).  The deadline is absolute: partial
+  a frame, while it has all the input for one, before the client falls back
+  to the raw diff (100–600000; default 60000).  The deadline is absolute: partial
   reads, partial writes, or trickled bytes do not extend it — only a
   completed frame does.
 - `TIG_SYNTAX_BUDGET_MS` — daemon-side time budget per file section, from

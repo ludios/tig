@@ -9,8 +9,8 @@
  * of the diff raw from the spool: tig always gets output.
  *
  * One poll() loop drives the nonblocking socket in both directions.
- * While input is unacknowledged or the end frame is due, the daemon must
- * deliver a frame within FRAME_DEADLINE_MS; keepalives and partial reads
+ * While the daemon has the input for a frame or the end frame is due, it
+ * must deliver one within FRAME_DEADLINE_MS; keepalives and partial reads
  * or writes don't re-arm the deadline.  So a wedged daemon can block tig
  * neither through a full socket buffer nor by trickling bytes.  A
  * deadline noticed well after it passed means the client itself was
@@ -57,6 +57,8 @@
 #error "build with the Makefile, which defines TIG_SYNTAX_BUILD_ID"
 #endif
 
+/* Give up on colors for a bigger diff: the daemon could take many minutes
+ * for it, and until then tig can't search it or jump to a file in it. */
 #define SPOOL_MAX	(64u * 1024 * 1024)
 /* Interval between connect() attempts while a spawned daemon starts.  A
  * cold start waits for the first attempt after the daemon listens (~100 ms
@@ -612,6 +614,23 @@ drain_frames(struct buf *inbox, size_t *acked, size_t sent)
 	}
 }
 
+/*
+ * Whether the daemon ought to complete a frame without getting more input
+ * than is in `spool`, of which it has acknowledged the first `acked` bytes
+ * and was sent the first `sent` bytes.  It may hold on to a file's section
+ * until that ends, at the next "diff --git " line or at the end of the
+ * input (which was reached if not `stdin_open`).
+ */
+static bool
+frame_is_due(const struct buf *spool, size_t acked, size_t sent, bool stdin_open)
+{
+	static const char boundary[] = "\ndiff --git ";
+
+	return !stdin_open || sent < spool->len ||
+	       memmem(spool->data + acked, spool->len - acked,
+		      boundary, strlen(boundary)) != NULL;
+}
+
 int
 main(void)
 {
@@ -820,8 +839,13 @@ main(void)
 			deadline = now + deadline_ms;
 			stall_forgiven = true;
 		} else if (deadline != 0 && now >= deadline) {
-			/* The daemon failed to complete a frame in time. */
-			goto fallback;
+			if (frame_is_due(&spool, acked, sent, stdin_open)) {
+				/* The daemon failed to complete it in time. */
+				goto fallback;
+			}
+			/* git is what takes long, e.g. `git log -p -S...`:
+			 * disarm until there is more input. */
+			deadline = 0;
 		}
 	}
 

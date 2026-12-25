@@ -16,7 +16,7 @@
  *   instead of being buffered (see diff_parser.ts), as do sections of
  *   more than twice TIG_SYNTAX_MAX_LINES lines.  Highlighted output can
  *   be ~20 times its input, and the client takes frames of up to 1 GiB
- *   and spools up to 64 MiB of the diff.
+ *   and shows a diff of more than 64 MiB raw.
  * - TIG_SYNTAX_LINE_CACHE_MB / TIG_SYNTAX_BLOB_CACHE_MB: approximate
  *   budgets for the tokenization cache (line-start grammar states and
  *   rendered lines; highlight.ts) and the blob cache (git.ts).

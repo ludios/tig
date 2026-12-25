@@ -507,6 +507,27 @@ describe("client deadline against a scripted daemon", () => {
 		}
 	}, 60000);
 
+	it("does not count time that the input takes against the daemon", async () => {
+		const daemon = await fake_daemon(join(work, "slow-input.sock"), complete_reply, 0);
+		try {
+			const child = spawn(client_bin, [], { cwd: repo, env: filter_env({
+				TIG_SYNTAX_SOCKET: join(work, "slow-input.sock"),
+				TIG_SYNTAX_DEADLINE_MS: "200",
+			}) });
+			const chunks: Buffer[] = [];
+			child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
+			const closed = new Promise((resolve) => child.on("close", resolve));
+			// The daemon can't tell yet whether the section ends here.
+			child.stdin.write("diff --git a/x b/x\n");
+			await new Promise((resolve) => setTimeout(resolve, 1000));
+			child.stdin.end("diff --git a/y b/y\n");
+			await closed;
+			expect(Buffer.concat(chunks).toString()).toBe("<<diff --git a/x b/x\ndiff --git a/y b/y\n>>");
+		} finally {
+			daemon.close();
+		}
+	}, 60000);
+
 	it("still falls back at the deadline when the daemon never answers", async () => {
 		const daemon = await fake_daemon(join(work, "wedged.sock"), null, 0);
 		try {
