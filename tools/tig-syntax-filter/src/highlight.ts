@@ -56,6 +56,27 @@ export const CHUNK_LINES = 128;
  * long. */
 export const SLICE_MS = 50;
 
+/**
+ * Splits a long loop of synchronous work into slices of about SLICE_MS, like
+ * a highlighting pass, so that other connections wait at most about that
+ * long, give or take one step of the loop.
+ */
+export class Slicer {
+	private resumed = performance.now();
+
+	/** Call before each step's work.
+	 * @returns  Whether the slice is used up: then await next_slice(). */
+	due(): boolean {
+		return performance.now() - this.resumed >= SLICE_MS;
+	}
+
+	/** Yield to the event loop, then start the next slice. */
+	async next_slice(): Promise<void> {
+		await setImmediate();
+		this.resumed = performance.now();
+	}
+}
+
 /** Time limit for tokenizing one line, as in VS Code and shiki; a line
  * that hits it keeps the tokens found so far. */
 const LINE_TIME_LIMIT_MS = 500;
@@ -104,7 +125,11 @@ const doc_cache = new ByteLRU<doc_entry>(config.line_cache_mb * 1048576, doc_ent
  * states highlight_sides() last cached, to copy from into other versions.
  * This doesn't keep the lines, which can take more memory than the states:
  * reading them again is quick compared to tokenizing. */
-const last_versions = new ByteLRU<Pick<diff_side, "identity" | "lang" | "reload">>(1024, () => 1);
+const last_versions = new ByteLRU<{
+	identity: string,
+	lang: string,
+	reload: NonNullable<diff_side["reload"]>,
+}>(1024, () => 1);
 
 /** Running counters for diagnostics and tests.  Lines that skip the
  * grammar (see tokenize_line()) count as run through it. */
@@ -949,16 +974,19 @@ const RESYNC_WINDOW = 400;
  * Align two versions of a document, for peer_doc.  This is quick rather
  * than exact: wherever the versions differ, it skips the fewest lines that
  * make the next RESYNC_LINES equal, and stops if that takes more than
- * RESYNC_WINDOW.
+ * RESYNC_WINDOW.  Two versions of nixpkgs' hackage-packages.nix, with
+ * 800,000 lines, can still take 0.3 s, so this yields to the event loop.
  *
  * @param lines       The lines of the version to copy states into.
  * @param peer_lines  The lines of the version to copy them from.
- * @param depth       How many of `lines` to align.
+ * @param depth       How many of `lines` to align, at most all.
  * @returns           The runs of equal lines, as in peer_doc.
  */
-export function align_versions(lines: readonly string[], peer_lines: readonly string[],
-			       depth: number): { start: number, peer_start: number, count: number }[] {
+export async function align_versions(lines: readonly string[], peer_lines: readonly string[],
+				     depth: number): Promise<{ start: number, peer_start: number, count: number }[]> {
+	A.lte(depth, lines.length);
 	const runs: { start: number, peer_start: number, count: number }[] = [];
+	const slicer = new Slicer();
 
 	/** How many lines to skip in each version from `i` and `peer_i` on, or
 	 * null if nothing within the window aligns them. */
@@ -982,6 +1010,9 @@ export function align_versions(lines: readonly string[], peer_lines: readonly st
 	let i = 0;
 	let peer_i = 0;
 	while (i < depth) {
+		if (slicer.due()) {
+			await slicer.next_slice();
+		}
 		let count = 0;
 		while (i + count < depth && lines[i + count] === peer_lines[peer_i + count]) {
 			count++;
@@ -1012,8 +1043,9 @@ export interface diff_side {
 	/** As for highlight_lines(). */
 	wanted: readonly number[],
 	/** Reads the document again: its identity and lines, or null when it is
-	 * gone.  This is kept, so it must not hold on to `lines`. */
-	reload: () => Promise<{ identity: string, lines: readonly string[] } | null>,
+	 * gone.  This is kept, so it must not hold on to `lines`.  Null when
+	 * the document can't be read again, or may soon be another one. */
+	reload: (() => Promise<{ identity: string, lines: readonly string[] } | null>) | null,
 }
 
 /** How many line-start states the cache has for `doc`. */
@@ -1027,7 +1059,7 @@ async function last_version_peer(hl: Highlighter, side: diff_side): Promise<peer
 	const last = last_versions.get(side.file);
 	const depth = side.wanted.reduce((deepest, line) => Math.max(deepest, line), 0);
 	const known = cached_state_count(hl, side);
-	if (last === undefined || last.lang !== side.lang || known > depth ||
+	if (last === undefined || last.lang !== side.lang || known > depth || depth > config.max_lines ||
 	    cached_state_count(hl, last) <= known) {
 		return undefined;
 	}
@@ -1039,17 +1071,19 @@ async function last_version_peer(hl: Highlighter, side: diff_side): Promise<peer
 	return {
 		identity: doc.identity,
 		lines: doc.lines,
-		runs: align_versions(side.lines, doc.lines, Math.min(depth, side.lines.length)),
+		runs: await align_versions(side.lines, doc.lines, Math.min(depth, side.lines.length)),
 	};
 }
 
-/** Keep the document of `side` as the last version of its file, unless
- * the one that is kept has more cached states. */
+/** Keep the document of `side` as the last version of its file, unless it
+ * can't be read again, or the one that is kept has more cached states. */
 function keep_version(hl: Highlighter, side: diff_side): void {
 	const last = last_versions.get(side.file);
 	const count = cached_state_count(hl, side);
-	if (count > 0 && (last === undefined || last.lang !== side.lang || count >= cached_state_count(hl, last))) {
-		last_versions.set(side.file, { identity: side.identity, lang: side.lang, reload: side.reload });
+	const { identity, lang, reload } = side;
+	if (reload !== null && count > 0 &&
+	    (last === undefined || last.lang !== lang || count >= cached_state_count(hl, last))) {
+		last_versions.set(side.file, { identity, lang, reload });
 	}
 }
 

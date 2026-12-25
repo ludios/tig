@@ -9,36 +9,14 @@
  */
 
 import { createHash } from "node:crypto";
-import { setImmediate } from "node:timers/promises";
 import { getLogger } from "@logtape/logtape";
 import { parse_file_section, type diff_section, type file_info } from "./diff_parser.ts";
-import { ensure_document_langs, highlight_sides, frame_content, SLICE_MS, type diff_side } from "./highlight.ts";
+import { ensure_document_langs, highlight_sides, frame_content, Slicer, type diff_side } from "./highlight.ts";
 import { detect_lang } from "./lang_map.ts";
 import { cat_blob, content_identity, read_worktree_file, has_textconv, repo_info } from "./git.ts";
 import { config } from "./config.ts";
 
 const logger = getLogger(["tig-syntax", "process"]);
-
-/**
- * Splits a long loop of synchronous per-line work into slices of about
- * SLICE_MS, like a highlighting pass, so that other connections wait at
- * most about that long, give or take one line's work.
- */
-class Slicer {
-	private resumed = performance.now();
-
-	/** Call before each line's work.
-	 * @returns  Whether the slice is used up: then await next_slice(). */
-	due(): boolean {
-		return performance.now() - this.resumed >= SLICE_MS;
-	}
-
-	/** Yield to the event loop, then start the next slice. */
-	async next_slice(): Promise<void> {
-		await setImmediate();
-		this.resumed = performance.now();
-	}
-}
 
 /** Rebuild a section's original bytes, with literal ESC bytes framed. */
 export function raw_section_output(section: diff_section): Buffer {
@@ -85,13 +63,15 @@ const BOM = "\uFEFF";
  * newline characters) and a cache identity.  `bom` is the byte-order mark
  * ("\uFEFF", or "" when absent) that starts the file, and so the diff's
  * line for source line 1, but not `lines`: editors strip it before
- * tokenizing, and a grammar would mistake it for code.
+ * tokenizing, and a grammar would mistake it for code.  `stored` tells
+ * whether it comes from the object database, rather than the worktree.
  */
 interface side_doc {
 	identity: string;
 	lang: string;
 	bom: string;
 	lines: string[];
+	stored: boolean;
 }
 
 /** Whether `content` hashes to the (possibly abbreviated) blob `oid`
@@ -126,11 +106,13 @@ async function load_side(cwd: string, path: string | null, oid: string | null,
 	}
 	let content: Buffer | null = null;
 	let identity: string | null = null;
+	let stored = false;
 	if (oid !== null) {
 		const blob = await cat_blob(cwd, oid);
 		if (blob !== null) {
 			content = blob.content;
 			identity = blob.identity;
+			stored = true;
 		}
 	}
 	if (content === null && worktree_fallback) {
@@ -163,7 +145,7 @@ async function load_side(cwd: string, path: string | null, oid: string | null,
 	if (lang === null || !(await ensure_document_langs(lang, text))) {
 		return null;
 	}
-	return { identity, lang, bom, lines: text.split("\n") };
+	return { identity, lang, bom, lines: text.split("\n"), stored };
 }
 
 /** One side of a file diff for highlight_sides(): `doc`, which load_side()
@@ -174,14 +156,14 @@ function to_render(cwd: string, path: string | null, oid: string | null, file: s
 	if (doc === null) {
 		return null;
 	}
-	const { identity, lang, lines } = doc;
-	return { file, identity, lang, lines, wanted, reload: reader(cwd, path, oid) };
+	const { identity, lang, lines, stored } = doc;
+	return { file, identity, lang, lines, wanted, reload: stored ? reader(cwd, path, oid) : null };
 }
 
 /** A function that loads a side again from the object database.  (A closure
  * keeps the variables of its surroundings; these don't include a text.) */
 function reader(cwd: string, path: string | null, oid: string | null): diff_side["reload"] {
-	return async () => oid === null ? null : await load_side(cwd, path, oid, false);
+	return () => load_side(cwd, path, oid, false);
 }
 
 /**

@@ -167,6 +167,8 @@ describe("highlight_sides", () => {
 		await highlight_sides(null, side("first", lines), [], null);
 		// A view of only the top doesn't take the place of the deep one.
 		await highlight_sides(null, { ...side("top", ["x();", ...lines]), wanted: [5] }, [], null);
+		// Nor does one that can't be read again, though it is as deep.
+		await highlight_sides(null, { ...side("worktree", [...lines, "y();"]), reload: null }, [], null);
 		for (const [name, side_lines] of [["other", other], ["first again", ["let a;", ...lines]]] as const) {
 			const tokenized = stats.tokenized_lines;
 			const [, sgr] = await highlight_sides(null, side(name, side_lines), [], null);
@@ -177,12 +179,12 @@ describe("highlight_sides", () => {
 });
 
 describe("align_versions", () => {
-	it("returns ordered runs of equal lines within the depth", () => {
-		fc.assert(fc.property(fc.array(line_arb), fc.array(line_arb), fc.nat({ max: 12 }), (lines, peer_lines, cut) => {
+	it("returns ordered runs of equal lines within the depth", async () => {
+		await fc.assert(fc.asyncProperty(fc.array(line_arb), fc.array(line_arb), fc.nat({ max: 12 }), async (lines, peer_lines, cut) => {
 			const depth = Math.max(0, lines.length - cut);
 			let next = 1;
 			let peer_next = 1;
-			for (const { start, peer_start, count } of align_versions(lines, peer_lines, depth)) {
+			for (const { start, peer_start, count } of await align_versions(lines, peer_lines, depth)) {
 				expect(count).toBeGreaterThan(0);
 				expect(start).toBeGreaterThanOrEqual(next);
 				expect(peer_start).toBeGreaterThanOrEqual(peer_next);
@@ -194,10 +196,10 @@ describe("align_versions", () => {
 		}));
 	});
 
-	it("aligns everything but the edits", () => {
+	it("aligns everything but the edits", async () => {
 		const lines = Array.from({ length: 1000 }, (_, i) => `line ${i}`);
 		const peer_lines = [...lines.slice(0, 100), "new", ...lines.slice(100, 500), ...lines.slice(700)];
-		expect(align_versions(lines, peer_lines, 1000)).toEqual([
+		expect(await align_versions(lines, peer_lines, 1000)).toEqual([
 			{ start: 1, peer_start: 1, count: 100 },
 			{ start: 101, peer_start: 102, count: 400 },
 			{ start: 701, peer_start: 502, count: 300 },
