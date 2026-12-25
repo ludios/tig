@@ -89,6 +89,18 @@ describe("recheck_repo", () => {
 		}
 	});
 
+	it("notices a repository created in place of a linked worktree", async () => {
+		const main = join(repo, "main");
+		const dir = join(repo, "linked");
+		git(repo, ["init", "-q", main]);
+		git(main, ["-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-q", "--allow-empty", "-m", "a"]);
+		git(main, ["worktree", "add", "-q", dir]);
+		expect(await blob_text(dir, git(dir, ["hash-object", "-w", "--stdin"], "linked"))).toBe("linked");
+		await rm(join(dir, ".git"));
+		git(dir, ["init", "-q"]);
+		expect(await blob_text(dir, git(dir, ["hash-object", "-w", "--stdin"], "own"))).toBe("own");
+	});
+
 	it("notices a repository created inside of another, or where there was none", async () => {
 		const outside = await mkdtemp(join(tmpdir(), "tig-syntax-git-test-"));
 		try {

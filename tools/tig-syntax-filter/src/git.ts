@@ -68,9 +68,8 @@ export interface repo_identity {
 }
 
 /** Cache of `cwd` -> resolved identity (null = not a repository), with the
- * dir_stamp() that the common git directory had then.  recheck_repo()
- * drops outdated entries. */
-const repo_cache = new Map<string, { info: repo_identity | null, stamp: string | null }>();
+ * repo_stamp() that it had then.  recheck_repo() drops outdated entries. */
+const repo_cache = new Map<string, { info: repo_identity | null, stamp: string }>();
 
 /** Cache of `toplevel\0path` -> whether a textconv diff driver applies. */
 const textconv_cache = new Map<string, boolean>();
@@ -102,13 +101,23 @@ async function rev_parse_one(cwd: string, flag: string): Promise<string | null> 
 
 /** What tells the file or directory at `path` from a later one at the same
  * path, or null when there is none. */
-async function dir_stamp(path: string): Promise<string | null> {
+async function path_stamp(path: string): Promise<string | null> {
 	try {
 		const st = await stat(path, { bigint: true });
 		return `${st.dev}:${st.ino}:${st.birthtimeNs}`;
 	} catch {
 		return null;
 	}
+}
+
+/** What tells the repository `info` from a later one at the same path.  The
+ * ".git" of a linked worktree or a submodule is a file, which a repository
+ * at that path would replace while the common git directory stays. */
+async function repo_stamp(info: repo_identity | null): Promise<string> {
+	return String(info === null ? null : await Promise.all([
+		path_stamp(info.common_dir),
+		info.toplevel === null ? null : path_stamp(join(info.toplevel, ".git")),
+	]));
 }
 
 /**
@@ -125,10 +134,10 @@ export async function recheck_repo(cwd: string): Promise<void> {
 	}
 	if (cached.info !== null) {
 		const { common_dir, toplevel } = cached.info;
-		let current = await dir_stamp(common_dir) === cached.stamp;
+		let current = await repo_stamp(cached.info) === cached.stamp;
 		if (toplevel !== null) {
 			for (let dir = cwd; current && dir.startsWith(toplevel + sep); dir = dirname(dir)) {
-				current = await dir_stamp(join(dir, ".git")) === null;
+				current = await path_stamp(join(dir, ".git")) === null;
 			}
 		}
 		if (current) {
@@ -168,8 +177,7 @@ export async function repo_info(cwd: string): Promise<repo_identity | null> {
 				? toplevel_raw : null,
 		};
 	}
-	const stamp = result === null ? null : await dir_stamp(result.common_dir);
-	repo_cache.set(cwd, { info: result, stamp });
+	repo_cache.set(cwd, { info: result, stamp: await repo_stamp(result) });
 	return result;
 }
 
