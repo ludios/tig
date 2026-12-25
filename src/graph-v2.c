@@ -47,45 +47,22 @@ struct graph_symbol {
 	unsigned int empty:1;
 };
 
+/* A commit ID that the graph has seen.  There is one of these for each ID,
+ * so that IDs can be compared by pointer. */
+struct graph_id {
+	int color;			/* The color of its lanes, or -1 when it has none. */
+	int pos;			/* Where graph_scan_ids() last saw it. */
+	char rev[];			/* The SHA1. */
+};
+
 struct graph_column {
 	struct graph_symbol symbol;
-	const char *id;			/* Parent SHA1 ID. */
+	struct graph_id *id;		/* The parent, or NULL when the column is empty. */
 };
 
 struct graph_row {
 	size_t size;
 	struct graph_column *columns;
-};
-
-/* Lane colors by id: open addressing with linear probing, keyed by the
- * interned pointer.  All empty (NULL) columns share one entry. */
-struct color_slot {
-	const char *id;
-	int color;			/* -1 when the slot is free. */
-};
-
-struct colors {
-	struct color_slot *slots;
-	size_t size;			/* A power of two, or 0 before the first color. */
-	unsigned int bits;		/* log2(size). */
-	size_t used;			/* Slots in use, at most half of size. */
-	size_t count[GRAPH_COLORS];	/* How many ids have each color. */
-};
-
-/* Maps ids to columns of one row at a time.  Open addressing, sized for
- * the widest row so far and reused from row to row: a slot is in use only
- * while its generation is the index's. */
-struct graph_id_slot {
-	const char *id;
-	unsigned int generation;
-	int pos;
-};
-
-struct graph_id_index {
-	struct graph_id_slot *slots;
-	size_t size;			/* A power of two, at least twice the row. */
-	unsigned int bits;		/* log2(size). */
-	unsigned int generation;
 };
 
 /* What graph_generate_symbols() needs to know about the columns of
@@ -94,7 +71,6 @@ struct graph_id_index {
  * "same id" compares interned pointers, and an empty (NULL) column has the
  * same id as another empty one. */
 struct graph_row_scan {
-	struct graph_id_index ids;
 	size_t capacity;		/* Columns the arrays have room for. */
 	int *row_left;			/* Nearest column of row to the left with the same id, or -1. */
 	int *row_right;			/* Nearest column of row to the right with the same id, or W. */
@@ -117,8 +93,10 @@ struct graph_v2 {
 	size_t position;
 	size_t prev_position;
 	size_t expanded;
-	const char *id;
-	struct colors colors;
+	struct graph_id *id;
+	struct graph_id *empty;		/* What the empty columns have in common: a color and a position. */
+	htab_t ids;			/* All struct graph_id by their revs. */
+	size_t colors[GRAPH_COLORS];	/* How many ids have each color. */
 	struct graph_row_scan scan;
 	bool has_parents;
 	bool is_boundary;
@@ -129,162 +107,88 @@ DEFINE_ALLOCATOR(realloc_graph_symbols, struct graph_symbol, 1)
 DEFINE_ALLOCATOR(realloc_graph_positions, int, 32)
 DEFINE_ALLOCATOR(realloc_graph_flags, bool, 32)
 
-static htab_t intern_string_htab;
-
 static int
-intern_string_eq(const void *entry, const void *element)
+graph_id_eq(const void *entry, const void *element)
 {
-	return strcmp((const char *) entry, (const char *) element) == 0;
+	const struct graph_id *id = entry;
+
+	return !strcmp(id->rev, element);
 }
 
 static hashval_t
-intern_string_hash(const void *node)
+graph_id_hash(const void *entry)
 {
-	return htab_hash_string((const char *) node);
+	const struct graph_id *id = entry;
+
+	return htab_hash_string(id->rev);
 }
 
-static const char *intern_string(const char *str)
+/* The graph's one struct graph_id for `rev`. */
+static struct graph_id *
+graph_get_id(struct graph_v2 *graph, const char *rev)
 {
-	void **result;
+	void **slot;
 
-	if (!str)
-		return NULL;
-
-	if (!intern_string_htab)
-		intern_string_htab = htab_create_alloc(500, intern_string_hash, intern_string_eq, free, calloc, free);
-
-	result = htab_find_slot(intern_string_htab, str, INSERT);
-	if (!*result)
-		*result = strdup(str);
-
-	return *result;
-}
-
-/* Fibonacci hashing: the home slot of `id` in a table of 2^bits slots is
- * the top `bits` bits of the pointer times 2^64 / golden ratio. */
-static size_t
-graph_id_hash(const char *id, unsigned int bits)
-{
-	return (size_t) (((uint64_t) (uintptr_t) id * UINT64_C(0x9E3779B97F4A7C15)) >> (64 - bits));
-}
-
-/* The slot holding `id`, or else the free slot where it would go. */
-static size_t
-colors_find(struct colors *colors, const char *id)
-{
-	size_t mask = colors->size - 1;
-	size_t i = graph_id_hash(id, colors->bits);
-
-	assert(colors->used < colors->size);
-	while (colors->slots[i].color >= 0 && colors->slots[i].id != id) {
-		i = (i + 1) & mask;
+	if (!graph->ids) {
+		graph->ids = htab_create_alloc(500, graph_id_hash, graph_id_eq, free, calloc, free);
+		if (!graph->ids) {
+			die("Failed to allocate graph IDs");
+		}
+		graph->empty = graph_get_id(graph, "");
 	}
 
-	return i;
+	slot = htab_find_slot_with_hash(graph->ids, rev, htab_hash_string(rev), INSERT);
+	if (slot && !*slot) {
+		size_t size = strlen(rev) + 1;
+		struct graph_id *id = malloc(sizeof(*id) + size);
+
+		if (id) {
+			id->color = -1;
+			id->pos = -1;
+			memcpy(id->rev, rev, size);
+		}
+		*slot = id;
+	}
+	if (!slot || !*slot) {
+		die("Failed to allocate a graph ID");
+	}
+
+	return *slot;
 }
 
-/* Double the table, or make the first one. */
+/* The color of the lanes of `id`: the least used one if it has none yet. */
+static int
+graph_get_color(struct graph_v2 *graph, struct graph_id *id)
+{
+	if (id->color < 0) {
+		int i;
+
+		id->color = 0;
+		for (i = 1; i < ARRAY_SIZE(graph->colors); i++) {
+			if (graph->colors[i] < graph->colors[id->color]) {
+				id->color = i;
+			}
+		}
+		graph->colors[id->color]++;
+	}
+
+	return id->color;
+}
+
+/* Let the color of `id` go, if it has one. */
 static void
-colors_grow(struct colors *colors)
+graph_release_color(struct graph_v2 *graph, struct graph_id *id)
 {
-	struct color_slot *old = colors->slots;
-	size_t old_size = colors->size;
-	size_t i;
-
-	colors->size = old_size ? 2 * old_size : 64;
-	colors->bits = old_size ? colors->bits + 1 : 6;
-	colors->slots = malloc(colors->size * sizeof(*colors->slots));
-	if (!colors->slots) {
-		die("Failed to allocate colors");
+	if (id->color >= 0) {
+		assert(graph->colors[id->color] > 0);
+		graph->colors[id->color]--;
+		id->color = -1;
 	}
-	for (i = 0; i < colors->size; i++) {
-		colors->slots[i].color = -1;
-	}
-	for (i = 0; i < old_size; i++) {
-		if (old[i].color >= 0) {
-			colors->slots[colors_find(colors, old[i].id)] = old[i];
-		}
-	}
-	free(old);
-}
-
-/* Forget the color of `id`, if it has one.  Later entries of its probe run
- * may move to other slots. */
-static void
-colors_remove_id(struct colors *colors, const char *id)
-{
-	size_t mask, hole, i;
-
-	if (!colors->size) {
-		return;
-	}
-
-	mask = colors->size - 1;
-	hole = colors_find(colors, id);
-	if (colors->slots[hole].color < 0) {
-		return;
-	}
-	assert(colors->count[colors->slots[hole].color] > 0);
-	colors->count[colors->slots[hole].color]--;
-	colors->used--;
-
-	/* Keep every later entry of the probe run findable: move back into
-	 * the hole each one whose probe from its home slot passed the hole. */
-	for (i = (hole + 1) & mask; colors->slots[i].color >= 0; i = (i + 1) & mask) {
-		size_t home = graph_id_hash(colors->slots[i].id, colors->bits);
-
-		if (((i - home) & mask) >= ((i - hole) & mask)) {
-			colors->slots[hole] = colors->slots[i];
-			hole = i;
-		}
-	}
-	colors->slots[hole].color = -1;
-}
-
-static size_t
-colors_get_free_color(struct colors *colors)
-{
-	size_t free_color = 0;
-	size_t lowest = (size_t) -1; // Max value of size_t
-	int i;
-
-	for (i = 0; i < ARRAY_SIZE(colors->count); i++) {
-		if (colors->count[i] < lowest) {
-			lowest = colors->count[i];
-			free_color = i;
-		}
-	}
-	return free_color;
-}
-
-/* The color of the lane with `id`, picking the least used color for an id
- * not seen before. */
-static size_t
-get_color(struct graph_v2 *graph, const char *id)
-{
-	struct colors *colors = &graph->colors;
-	struct color_slot *slot = colors->size ? &colors->slots[colors_find(colors, id)] : NULL;
-
-	if (slot && slot->color >= 0) {
-		return slot->color;
-	}
-
-	if (2 * (colors->used + 1) > colors->size) {
-		colors_grow(colors);
-		slot = &colors->slots[colors_find(colors, id)];
-	}
-	slot->id = id;
-	slot->color = colors_get_free_color(colors);
-	colors->count[slot->color]++;
-	colors->used++;
-
-	return slot->color;
 }
 
 static void
 graph_row_scan_free(struct graph_row_scan *scan)
 {
-	free(scan->ids.slots);
 	free(scan->row_left);
 	free(scan->row_right);
 	free(scan->prev_left);
@@ -302,8 +206,8 @@ graph_row_free(struct graph_row *row)
 	memset(row, 0, sizeof(*row));
 }
 
-/* Free the rows and scan state, leaving an empty graph behind.  Safe to
- * call more than once. */
+/* Free what only the rows to come would need, leaving an empty graph
+ * behind.  Safe to call more than once. */
 static void
 done_graph_rendering(struct graph *graph_ref)
 {
@@ -314,26 +218,25 @@ done_graph_rendering(struct graph *graph_ref)
 	graph_row_free(&graph->next_row);
 	graph_row_free(&graph->parents);
 	graph_row_scan_free(&graph->scan);
+	if (graph->ids) {
+		htab_delete(graph->ids);
+	}
+	graph->ids = NULL;
+	graph->id = graph->empty = NULL;
+	memset(graph->colors, 0, sizeof(graph->colors));
 }
 
 static void
 done_graph(struct graph *graph_ref)
 {
-	struct graph_v2 *graph = graph_ref->private;
-
-	free(graph->colors.slots);
 	done_graph_rendering(graph_ref);
-
-	free(graph);
-
-	if (intern_string_htab)
-		htab_empty(intern_string_htab);
+	free(graph_ref->private);
 }
 
 #define graph_column_has_commit(col) ((col)->id)
 
 static size_t
-graph_find_column_by_id(struct graph_row *row, const char *id)
+graph_find_column_by_id(struct graph_row *row, const struct graph_id *id)
 {
 	size_t free_column = row->size;
 	size_t i;
@@ -362,7 +265,7 @@ graph_find_free_column(struct graph_row *row)
 }
 
 static struct graph_column *
-graph_insert_column(struct graph_v2 *graph, struct graph_row *row, size_t pos, const char *id)
+graph_insert_column(struct graph_v2 *graph, struct graph_row *row, size_t pos, struct graph_id *id)
 {
 	struct graph_column *column;
 
@@ -373,8 +276,6 @@ graph_insert_column(struct graph_v2 *graph, struct graph_row *row, size_t pos, c
 	if (pos < row->size) {
 		memmove(column + 1, column, sizeof(*column) * (row->size - pos));
 	}
-
-	id = intern_string(id);
 
 	row->size++;
 	memset(column, 0, sizeof(*column));
@@ -391,7 +292,8 @@ graph_add_parent(struct graph *graph_ref, const char *parent)
 
 	if (graph->has_parents)
 		return true;
-	return graph_insert_column(graph, &graph->parents, graph->parents.size, parent) != NULL;
+	return graph_insert_column(graph, &graph->parents, graph->parents.size,
+				   parent ? graph_get_id(graph, parent) : NULL) != NULL;
 }
 
 static bool
@@ -437,7 +339,7 @@ graph_collapse(struct graph_v2 *graph)
 }
 
 static void
-graph_row_clear_commit(struct graph_row *row, const char *id)
+graph_row_clear_commit(struct graph_row *row, const struct graph_id *id)
 {
 	int i;
 
@@ -475,7 +377,7 @@ graph_insert_parents(struct graph_v2 *graph)
 }
 
 static bool
-commit_is_in_row(const char *id, struct graph_row *row)
+commit_is_in_row(const struct graph_id *id, struct graph_row *row)
 {
 	int i;
 
@@ -600,70 +502,41 @@ below_commit(int pos, struct graph_v2 *graph)
 	return true;
 }
 
-/* Make room for a row of `columns` columns and forget the previous row's
- * ids. */
-static void
-graph_id_index_reset(struct graph_id_index *index, size_t columns)
+/* The id of `column`, with one that all empty columns share. */
+static struct graph_id *
+graph_column_id(struct graph_v2 *graph, const struct graph_column *column)
 {
-	if (!index->slots || index->size < 2 * columns) {
-		size_t size = 16;
-		unsigned int bits = 4;
-
-		while (size < 2 * columns) {
-			size *= 2;
-			bits++;
-		}
-		free(index->slots);
-		index->slots = calloc(size, sizeof(*index->slots));
-		if (!index->slots) {
-			die("Failed to allocate graph index");
-		}
-		index->size = size;
-		index->bits = bits;
-		index->generation = 0;
-	}
-
-	if (++index->generation == 0) {
-		memset(index->slots, 0, index->size * sizeof(*index->slots));
-		index->generation = 1;
-	}
+	return graph_column_has_commit(column) ? column->id : graph->empty;
 }
 
-/* The slot holding `id` since the last reset, or else the free slot where
- * it would go (whose generation isn't the index's). */
-static struct graph_id_slot *
-graph_id_index_slot(struct graph_id_index *index, const char *id)
+/* Say that the ids of `row` haven't been seen, i.e. are at `none`. */
+static void
+graph_forget_ids(struct graph_v2 *graph, const struct graph_row *row, int none)
 {
-	size_t mask = index->size - 1;
-	size_t i = graph_id_hash(id, index->bits);
+	int pos;
 
-	while (index->slots[i].generation == index->generation && index->slots[i].id != id) {
-		i = (i + 1) & mask;
+	for (pos = 0; pos < row->size; pos++) {
+		graph_column_id(graph, &row->columns[pos])->pos = none;
 	}
-
-	return &index->slots[i];
 }
 
 /* Set nearest[pos], for each column pos of `row`, to the nearest column
  * with the same id on the left (from_left) or else on the right; or to -1
- * or W when there is none.  Afterwards, the index maps each id to its last
- * column in scan order. */
+ * or W when there is none.  Afterwards, each id of the row has its last
+ * column in scan order as its `pos`. */
 static void
-graph_id_index_scan(struct graph_id_index *index, struct graph_row *row, bool from_left, int *nearest)
+graph_scan_ids(struct graph_v2 *graph, const struct graph_row *row, bool from_left, int *nearest)
 {
 	int size = row->size;
-	int none = from_left ? -1 : size;
 	int step = from_left ? 1 : -1;
 	int pos;
 
-	graph_id_index_reset(index, size);
+	graph_forget_ids(graph, row, from_left ? -1 : size);
 	for (pos = from_left ? 0 : size - 1; 0 <= pos && pos < size; pos += step) {
-		struct graph_id_slot *slot = graph_id_index_slot(index, row->columns[pos].id);
+		struct graph_id *id = graph_column_id(graph, &row->columns[pos]);
 
-		nearest[pos] = slot->generation == index->generation ? slot->pos : none;
-		slot->id = row->columns[pos].id;
-		slot->generation = index->generation;
-		slot->pos = pos;
+		nearest[pos] = id->pos;
+		id->pos = pos;
 	}
 }
 
@@ -702,17 +575,16 @@ graph_scan_rows(struct graph_v2 *graph)
 
 	graph_row_scan_reserve(scan, size);
 
-	/* After the scan of prev_row from the left, the index holds each of
-	 * its ids at its last column. */
-	graph_id_index_scan(&scan->ids, prev_row, true, scan->prev_left);
+	/* After the scan of prev_row from the left, each of its ids is at its
+	 * last column, and those that only row has are still at -1. */
+	graph_forget_ids(graph, row, -1);
+	graph_scan_ids(graph, prev_row, true, scan->prev_left);
 	for (pos = 0; pos < size; pos++) {
-		struct graph_id_slot *slot = graph_id_index_slot(&scan->ids, row->columns[pos].id);
-
-		scan->prev_last[pos] = slot->generation == scan->ids.generation ? slot->pos : -1;
+		scan->prev_last[pos] = graph_column_id(graph, &row->columns[pos])->pos;
 	}
 
-	graph_id_index_scan(&scan->ids, row, true, scan->row_left);
-	graph_id_index_scan(&scan->ids, next_row, false, scan->next_right);
+	graph_scan_ids(graph, row, true, scan->row_left);
+	graph_scan_ids(graph, next_row, false, scan->next_right);
 
 	/* row_left links each column to the previous one with its id; each
 	 * link read backwards gives the next one. */
@@ -780,7 +652,7 @@ graph_generate_symbols(struct graph_v2 *graph, struct graph_canvas *canvas)
 	for (pos = 0; pos < size; pos++) {
 		struct graph_column *column = &row->columns[pos];
 		struct graph_symbol *symbol = &column->symbol;
-		const char *id = next_row->columns[pos].id;
+		const struct graph_column *lane = graph_column_has_commit(column) ? column : &next_row->columns[pos];
 
 		symbol->commit            = (pos == commit_pos);
 		symbol->boundary          = (pos == commit_pos && next_row->columns[pos].symbol.boundary);
@@ -813,15 +685,12 @@ graph_generate_symbols(struct graph_v2 *graph, struct graph_canvas *canvas)
 					    || scan->prev_last[pos] < pos;
 		symbol->empty             = (!graph_column_has_commit(&row->columns[pos]));
 
-		if (graph_column_has_commit(column)) {
-			id = column->id;
-		}
-		symbol->color = get_color(graph, id);
+		symbol->color = graph_get_color(graph, graph_column_id(graph, lane));
 
 		canvas->symbols[canvas->size++] = *symbol;
 	}
 
-	colors_remove_id(&graph->colors, graph->id);
+	graph_release_color(graph, graph->id);
 }
 
 static bool
@@ -855,10 +724,8 @@ graph_add_commit(struct graph *graph_ref, struct graph_canvas *canvas,
 	struct graph_v2 *graph = graph_ref->private;
 	int has_parents = 0;
 
-	id = intern_string(id);
-
-	graph->position = graph_find_column_by_id(&graph->row, id);
-	graph->id = id;
+	graph->id = graph_get_id(graph, id);
+	graph->position = graph_find_column_by_id(&graph->row, graph->id);
 	graph->is_boundary = is_boundary;
 	graph->has_parents = false;
 
