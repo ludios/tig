@@ -82,11 +82,12 @@ struct graph_cell {
 struct graph_id {
 	int color;			/* The color of its lanes, or -1 when it has none. */
 
-	/* Where graph_generate_symbols() last saw it, on its way ... */
-	int prev_left;			/* to the right through prev_row, or -1. */
-	int left;			/* to the right through row, or -1. */
-	int right;			/* back to the left through row, or W. */
-	int next_right;			/* back to the left through next_row, or W. */
+	/* The column where graph_generate_symbols() last came across this ID.
+	 * Only valid during a call, for the IDs in its three rows. */
+	int prev_left;			/* In prev_row, going right; -1 before the first. */
+	int left;			/* In row, going right; -1 before the first. */
+	int right;			/* In row, going left; row->size before the first. */
+	int next_right;			/* In next_row, going left; row->size before the first. */
 
 	char rev[];			/* The SHA1. */
 };
@@ -209,8 +210,8 @@ graph_row_free(struct graph_row *row)
 	memset(row, 0, sizeof(*row));
 }
 
-/* Free what only the rows to come would need, leaving an empty graph
- * behind.  Safe to call more than once. */
+/* Free what only adding more commits would need; the canvases that were
+ * rendered can still be drawn.  Safe to call more than once. */
 static void
 done_graph_rendering(struct graph *graph_ref)
 {
@@ -270,19 +271,14 @@ graph_find_free_column(struct graph_row *row)
 }
 
 static struct graph_column *
-graph_insert_column(struct graph_v2 *graph, struct graph_row *row, size_t pos, struct graph_id *id)
+graph_append_column(struct graph_v2 *graph, struct graph_row *row, struct graph_id *id)
 {
 	struct graph_column *column;
 
 	if (!realloc_graph_columns(&row->columns, row->size, 1))
 		return NULL;
 
-	column = &row->columns[pos];
-	if (pos < row->size) {
-		memmove(column + 1, column, sizeof(*column) * (row->size - pos));
-	}
-
-	row->size++;
+	column = &row->columns[row->size++];
 	memset(column, 0, sizeof(*column));
 	column->id = id;
 	column->boundary = graph->is_boundary;
@@ -297,7 +293,7 @@ graph_add_parent(struct graph *graph_ref, const char *parent)
 
 	if (graph->has_parents)
 		return true;
-	return graph_insert_column(graph, &graph->parents, graph->parents.size,
+	return graph_append_column(graph, &graph->parents,
 				   parent ? graph_get_id(graph, parent) : NULL) != NULL;
 }
 
@@ -311,13 +307,13 @@ static bool
 graph_expand(struct graph_v2 *graph)
 {
 	while (graph_needs_expansion(graph)) {
-		if (!graph_insert_column(graph, &graph->prev_row, graph->prev_row.size, NULL))
+		if (!graph_append_column(graph, &graph->prev_row, NULL))
 			return false;
 
-		if (!graph_insert_column(graph, &graph->row, graph->row.size, NULL))
+		if (!graph_append_column(graph, &graph->row, NULL))
 			return false;
 
-		if (!graph_insert_column(graph, &graph->next_row, graph->next_row.size, NULL))
+		if (!graph_append_column(graph, &graph->next_row, NULL))
 			return false;
 	}
 
@@ -371,9 +367,9 @@ graph_insert_parents(struct graph_v2 *graph)
 			size_t match = graph_find_free_column(next_row);
 
 			if (match == next_row->size && graph_column_has_commit(&next_row->columns[next_row->size - 1])) {
-				graph_insert_column(graph, next_row, next_row->size, new->id);
-				graph_insert_column(graph, row, row->size, NULL);
-				graph_insert_column(graph, prev_row, prev_row->size, NULL);
+				graph_append_column(graph, next_row, new->id);
+				graph_append_column(graph, row, NULL);
+				graph_append_column(graph, prev_row, NULL);
 			} else {
 				next_row->columns[match] = *new;
 			}
@@ -796,7 +792,8 @@ graph_make_symbol(enum graph_glyph glyph, int color)
 	struct graph_symbol symbol;
 
 	assert(0 <= color && color < GRAPH_COLORS);
-	assert(GRAPH_BLANK + (GRAPH_GLYPHS - GRAPH_BLANK) * GRAPH_COLORS <= UCHAR_MAX + 1);
+	_Static_assert(GRAPH_BLANK + (GRAPH_GLYPHS - GRAPH_BLANK) * GRAPH_COLORS <= UCHAR_MAX + 1,
+		       "every glyph in every color fits in symbol.code");
 	symbol.code = glyph < GRAPH_BLANK ? glyph
 		    : GRAPH_BLANK + (glyph - GRAPH_BLANK) * GRAPH_COLORS + color;
 
@@ -842,14 +839,10 @@ graph_generate_symbols(struct graph_v2 *graph, struct graph_canvas *canvas)
 	assert(0 <= commit_pos && commit_pos < size);
 
 	if (graph->cells_size < size) {
-		if (!realloc_graph_cells(&graph->cells, graph->cells_size, size - graph->cells_size)) {
-			die("Failed to allocate graph cells");
-		}
+		realloc_graph_cells(&graph->cells, graph->cells_size, size - graph->cells_size);
 		graph->cells_size = size;
 	}
-	if (!realloc_graph_symbols(&canvas->symbols, canvas->size, size)) {
-		die("Failed to allocate graph symbols");
-	}
+	realloc_graph_symbols(&canvas->symbols, canvas->size, size);
 
 	for (pos = 0; pos < size; pos++) {
 		struct graph_id *id = graph_column_id(graph, &row->columns[pos]);
@@ -877,8 +870,9 @@ graph_generate_symbols(struct graph_v2 *graph, struct graph_canvas *canvas)
 		cell->parent_down = commit_is_in_row(next->id, parents);
 		cell->color = graph_get_color(graph, cell->empty ? graph_column_id(graph, next) : id);
 
-		/* The lane moves to the left when the nearest column of its
-		 * on the left didn't continue down from prev_row. */
+		/* The lane moves to the left when it is also in a column
+		 * further left, and the nearest of those didn't continue
+		 * down from prev_row. */
 		column->shift_left = !cell->empty && id->left >= 0 && !graph->cells[id->left].continued_up;
 
 		if (cell->matches_commit) {
