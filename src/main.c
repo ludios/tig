@@ -378,6 +378,7 @@ main_get_column_data(struct view *view, const struct line *line, struct view_col
 	column_data->id = commit->id;
 
 	column_data->commit_title = commit->title;
+	column_data->is_merge = commit->is_merge;
 	if (state->with_graph) {
 		column_data->graph = state->graph;
 		column_data->graph_canvas = &commit->graph;
@@ -458,6 +459,7 @@ main_read(struct view *view, struct buffer *buf, bool force_stop)
 	if (type == LINE_COMMIT) {
 		bool is_boundary;
 		char *author;
+		char *parent, *second_parent;
 
 		state->in_header = true;
 		line += STRING_SIZE("commit ");
@@ -469,12 +471,12 @@ main_read(struct view *view, struct buffer *buf, bool force_stop)
 
 		author = io_memchr(buf, line, 0);
 
-		if (state->first_parent) {
-			char *parent = strchr(line, ' ');
-			char *parent_end = parent ? strchr(parent + 1, ' ') : NULL;
-
-			if (parent_end)
-				*parent_end = 0;
+		parent = strchr(line, ' ');
+		second_parent = parent ? strchr(parent + 1, ' ') : NULL;
+		state->header_parents = parent ? -1 : 0;
+		commit->is_merge = second_parent != NULL;
+		if (state->first_parent && second_parent) {
+			*second_parent = 0;
 		}
 
 		main_register_commit(view, &state->current, line, is_boundary);
@@ -519,6 +521,9 @@ main_read(struct view *view, struct buffer *buf, bool force_stop)
 		break;
 
 	case LINE_PARENT:
+		if (state->header_parents >= 0 && ++state->header_parents > 1) {
+			commit->is_merge = true;
+		}
 		if (state->with_graph)
 			graph->add_parent(graph, line + STRING_SIZE("parent "));
 		break;

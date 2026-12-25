@@ -23,44 +23,46 @@ create_nested_merge_history()
 
 git_init
 in_work_dir create_nested_merge_history
+master_merge="$(in_work_dir git rev-parse master)"
+side_merge="$(in_work_dir git rev-parse side)"
+in_work_dir git log --topo-order --pretty=raw > "$HOME/log-without-parents"
 
-for graph in v1 v2; do
-	test_case "find-nested-merge-$graph" \
-		--tigrc="
-			set main-view = commit-title:yes,graph=$graph,refs=no
-			set line-graphics = ascii
-		" \
-		--script=':move-next-merge' <<EOF
-M-. Merge side into master
-| M-. Merge topic into side
-| | * topic
-| * | side-2
-| *-' side-1
-* | main
-I-' base
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
- 
-[main] 4c546da8f13ec7d3ddeca5f5d4a9396fdb6c992e - commit 2 of 7             100%
+both_ways="
+	:1
+	:move-next-merge
+	:exec @assert-var %(commit) == $side_merge
+	:move-next-merge
+	:exec @assert-var %(commit) == $side_merge
+	:move-down
+	:move-down
+	:move-prev-merge
+	:exec @assert-var %(commit) == $side_merge
+	:move-prev-merge
+	:exec @assert-var %(commit) == $master_merge
+"
+
+# Merges are the same commits however the graph draws them, or doesn't.
+for graph in no v1 v2; do
+	tigrc <<EOF
+set wrap-search = no
+set main-view = id:yes commit-title:yes,graph=$graph,refs=no
 EOF
+
+	steps "$both_ways"
+	test_tig
+
+	# The log on stdin only has the parents in the header of each commit.
+	steps "$both_ways"
+	test_tig --pretty=raw < "$HOME/log-without-parents"
+
+	# The view has only the first parent of each merge.
+	steps "
+		:2
+		:move-prev-merge
+		:exec @assert-var %(commit) == $master_merge
+	"
+	test_tig --first-parent
 done
 
-run_test_cases
+assert_equals stderr < /dev/null
+assert_vars 27

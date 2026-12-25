@@ -25,6 +25,7 @@ struct commit {
 	const struct ident *committer;	/* Committer. */
 	struct time commit_time;	/* Date from the committer ident. */
 	struct graph_canvas graph;	/* Ancestry chain graphics. */
+	bool is_merge;			/* Has several parents. */
 	char title[1];			/* First line of the commit message. */
 };
 
@@ -37,6 +38,8 @@ struct main_state {
 	char reflogmsg[SIZEOF_STR / 2];
 	enum line_type goto_line_type;
 	bool in_header;
+	int header_parents;		/* "parent" lines seen for the current commit,
+					 * or -1 if its first line names the parents. */
 	bool with_graph;
 	bool first_parent;
 	bool add_changes_staged;

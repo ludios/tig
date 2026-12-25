@@ -850,7 +850,6 @@ graph_generate_symbols(struct graph_v2 *graph, struct graph_canvas *canvas)
 	if (!realloc_graph_symbols(&canvas->symbols, canvas->size, size)) {
 		die("Failed to allocate graph symbols");
 	}
-	canvas->is_merge = commits > 1;
 
 	for (pos = 0; pos < size; pos++) {
 		struct graph_id *id = graph_column_id(graph, &row->columns[pos]);

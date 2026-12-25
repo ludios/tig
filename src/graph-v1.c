@@ -215,7 +215,6 @@ graph_insert_parents(struct graph_v1 *graph)
 	int pos;
 
 	assert(!graph_needs_expansion(graph));
-	graph->canvas->is_merge = merge;
 
 	for (pos = 0; pos < graph->position; pos++) {
 		struct graph_column *column = &row->columns[pos];

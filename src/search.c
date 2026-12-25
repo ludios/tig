@@ -191,12 +191,10 @@ find_next_merge_line(struct view *view, int direction, bool wrapped)
 			lineno -= view->lines;
 
 		struct line *line = &view->line[lineno];
-		struct view_column_data column_data;
+		struct view_column_data column_data = {0};
 
-		if (!view->ops->get_column_data(view, line, &column_data))
-			continue;
-
-		if (column_data.graph && !column_data.graph_canvas->is_merge)
+		if (!view->ops->get_column_data(view, line, &column_data) ||
+		    !column_data.is_merge)
 			continue;
 
 		select_view_line(view, lineno);

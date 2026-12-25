@@ -25,7 +25,6 @@ struct graph_symbol;
 struct graph_canvas {
 	struct graph_symbol *symbols;	/* Symbols for this row. */
 	unsigned int size;		/* The width of the graph array. */
-	bool is_merge;			/* Whether the commit has several parents. */
 };
 
 typedef bool (*graph_symbol_iterator_fn)(void *, const struct graph *graph, const struct graph_symbol *, int color_id, bool);
