@@ -103,25 +103,38 @@ diff_init_highlight(struct view *view, struct diff_state *state)
  * `view` was loading the output of a command, `state->view_io`, through
  * that program, `view->pipe`.  That output has ended, or with `force_stop`,
  * tig is stopping the loading, and end_update() then stops the program.
- * Tells the user when the program failed.
+ *
+ * Returns whether the view has the whole output of the command, as far as
+ * that depends on the program.  Tells the user if the program failed.
  */
-void
+bool
 diff_done_highlight(struct view *view, struct diff_state *state, bool force_stop)
 {
-	if (!state->highlight)
-		return;
+	bool syntax = state->syntax;
+	bool cut_short;
 
-	/* The command is still running if the program didn't read it all. */
-	io_kill(&state->view_io);
-	io_done(&state->view_io);
-
-	if (!force_stop && !io_wait(view->pipe)) {
-		report("Failed to run the %s program",
-		       state->syntax ? "diff-syntax-filter" : "diff-highlight");
+	if (!state->highlight) {
+		return !force_stop;
 	}
 
 	/* What the view may load next doesn't go through the program. */
 	state->highlight = state->syntax = false;
+
+	/* If a signal ends the command (it has no exit status then), this one
+	 * or a SIGPIPE, the program ended before it had read everything. */
+	io_kill(&state->view_io);
+	cut_short = !io_done(&state->view_io) && !state->view_io.status;
+
+	if (force_stop) {
+		return false;
+	}
+
+	if (!io_wait(view->pipe) || cut_short) {
+		report("Failed to run the %s program", syntax ? "diff-syntax-filter" : "diff-highlight");
+		return false;
+	}
+
+	return true;
 }
 
 struct diff_stat_context {
@@ -841,7 +854,11 @@ diff_read(struct view *view, struct buffer *buf, bool force_stop)
 		return diff_read_describe(view, buf, state);
 
 	if (!buf) {
-		diff_done_highlight(view, state, force_stop);
+		/* What follows is for a complete diff, and it would wait for
+		 * the program to end when tig wants to stop it. */
+		if (!diff_done_highlight(view, state, force_stop)) {
+			return true;
+		}
 
 		/* Fall back to retry if no diff will be shown. */
 		if (view->lines == 0 && opt_file_args) {

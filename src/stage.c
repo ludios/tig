@@ -818,10 +818,12 @@ stage_read(struct view *view, struct buffer *buf, bool force_stop)
 		return pager_common_read(view, buf ? buf->data : NULL, LINE_DEFAULT, NULL);
 
 	if (!buf) {
-		diff_done_highlight(view, &state->diff, force_stop);
+		if (!diff_done_highlight(view, &state->diff, force_stop)) {
+			return true;
+		}
 
 		/* After git apply, git diff-files can sometimes return an empty line. */
-		if (view->lines <= 1 && !force_stop && view->prev) {
+		if (view->lines <= 1 && view->prev) {
 			watch_apply(&view->watch, WATCH_INDEX);
 			stage_line_type = 0;
 			maximize_view(view->prev, false);
