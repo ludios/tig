@@ -15,36 +15,64 @@
 #include "tig/util.h"
 #include "tig/graph.h"
 #include "compat/hashtab.h"
-#include <stdint.h>
 
+/* What a symbol looks like.  The commits come first: they don't have a
+ * color of their own. */
+enum graph_glyph {
+	GRAPH_COMMIT,
+	GRAPH_COMMIT_BOUNDARY,
+	GRAPH_COMMIT_INITIAL,
+	GRAPH_COMMIT_MERGE,
+	GRAPH_BLANK,
+	GRAPH_CROSS_MERGE,
+	GRAPH_CROSS_OVER,
+	GRAPH_FORKS,
+	GRAPH_HORIZONTAL_BAR,
+	GRAPH_MERGE,
+	GRAPH_MULTI_BRANCH,
+	GRAPH_MULTI_MERGE,
+	GRAPH_TURN_DOWN,
+	GRAPH_TURN_DOWN_CROSS_OVER,
+	GRAPH_TURN_LEFT,
+	GRAPH_VERTICAL_BAR,
+	GRAPH_VERTICAL_MERGE,
+	GRAPH_GLYPHS,
+};
+
+/* A glyph and its color.  The main view keeps one of these for each lane
+ * of each commit, which are a thousand for a commit of nixpkgs, so they
+ * must be small. */
 struct graph_symbol {
-	unsigned int color:8;
+	unsigned char code;		/* See graph_make_symbol(). */
+};
 
-	unsigned int commit:1;
-	unsigned int boundary:1;
-	unsigned int initial:1;
-	unsigned int merge:1;
+/* What is known about a column when its glyph is chosen. */
+struct graph_cell {
+	bool commit;
+	bool boundary;
+	bool initial;
+	bool merge;
 
-	unsigned int continued_down:1;
-	unsigned int continued_up:1;
-	unsigned int continued_right:1;
-	unsigned int continued_left:1;
-	unsigned int continued_up_left:1;
+	bool continued_down;
+	bool continued_up;
+	bool continued_right;
+	bool continued_left;
+	bool continued_up_left;
 
-	unsigned int parent_down:1;
-	unsigned int parent_right:1;
+	bool parent_down;
+	bool parent_right;
 
-	unsigned int below_commit:1;
-	unsigned int flanked:1;
-	unsigned int next_right:1;
-	unsigned int matches_commit:1;
+	bool below_commit;
+	bool flanked;
+	bool next_right;
+	bool matches_commit;
 
-	unsigned int shift_left:1;
-	unsigned int continue_shift:1;
-	unsigned int below_shift:1;
+	bool shift_left;
+	bool continue_shift;
+	bool below_shift;
 
-	unsigned int new_column:1;
-	unsigned int empty:1;
+	bool new_column;
+	bool empty;
 };
 
 /* A commit ID that the graph has seen.  There is one of these for each ID,
@@ -56,8 +84,9 @@ struct graph_id {
 };
 
 struct graph_column {
-	struct graph_symbol symbol;
 	struct graph_id *id;		/* The parent, or NULL when the column is empty. */
+	bool boundary;			/* Whether the commit that added the column is a boundary commit. */
+	bool shift_left;		/* Whether the lane moved to the left in this row. */
 };
 
 struct graph_row {
@@ -77,7 +106,6 @@ struct graph_row_scan {
 	int *prev_left;			/* Nearest column of prev_row to the left with the same id, or -1. */
 	int *prev_last;			/* Last column of prev_row with the id of row's column, or -1. */
 	int *next_right;		/* Nearest column of next_row to the right with the same id, or W. */
-	bool *shift_left;		/* Each column's symbol.shift_left. */
 	bool *parent_down;		/* Whether the column holds one of the parents in next_row. */
 	int commit_first;		/* First column of row with the commit's id, or W. */
 	int commit_last;		/* Last column of row with the commit's id, or -1. */
@@ -92,7 +120,6 @@ struct graph_v2 {
 	struct graph_row next_row;
 	size_t position;
 	size_t prev_position;
-	size_t expanded;
 	struct graph_id *id;
 	struct graph_id *empty;		/* What the empty columns have in common: a color and a position. */
 	htab_t ids;			/* All struct graph_id by their revs. */
@@ -194,7 +221,6 @@ graph_row_scan_free(struct graph_row_scan *scan)
 	free(scan->prev_left);
 	free(scan->prev_last);
 	free(scan->next_right);
-	free(scan->shift_left);
 	free(scan->parent_down);
 	memset(scan, 0, sizeof(*scan));
 }
@@ -280,7 +306,7 @@ graph_insert_column(struct graph_v2 *graph, struct graph_row *row, size_t pos, s
 	row->size++;
 	memset(column, 0, sizeof(*column));
 	column->id = id;
-	column->symbol.boundary = !!graph->is_boundary;
+	column->boundary = graph->is_boundary;
 
 	return column;
 }
@@ -413,7 +439,7 @@ graph_remove_collapsed_columns(struct graph_v2 *graph)
 		if (commit_is_in_row(row->columns[i].id, &graph->parents) && !graph_column_has_commit(&graph->prev_row.columns[i]))
 			continue;
 
-		if (row->columns[i - 1].id != graph->prev_row.columns[i - 1].id || graph->prev_row.columns[i - 1].symbol.shift_left) {
+		if (row->columns[i - 1].id != graph->prev_row.columns[i - 1].id || graph->prev_row.columns[i - 1].shift_left) {
 			if (i + 1 >= row->size)
 				memset(&row->columns[i], 0, sizeof(row->columns[i]));
 			else
@@ -484,7 +510,7 @@ continued_down(struct graph_row *row, struct graph_row *next_row, int pos)
 	if (row->columns[pos].id != next_row->columns[pos].id)
 		return false;
 
-	if (row->columns[pos].symbol.shift_left)
+	if (row->columns[pos].shift_left)
 		return false;
 
 	return true;
@@ -557,12 +583,11 @@ graph_row_scan_reserve(struct graph_row_scan *scan, size_t columns)
 	realloc_graph_positions(&scan->prev_left, scan->capacity, more);
 	realloc_graph_positions(&scan->prev_last, scan->capacity, more);
 	realloc_graph_positions(&scan->next_right, scan->capacity, more);
-	realloc_graph_flags(&scan->shift_left, scan->capacity, more);
 	realloc_graph_flags(&scan->parent_down, scan->capacity, more);
 	scan->capacity = columns;
 }
 
-/* Fill graph->scan for the current rows. */
+/* Fill graph->scan for the current rows, and set the shift_left of row. */
 static void
 graph_scan_rows(struct graph_v2 *graph)
 {
@@ -602,8 +627,8 @@ graph_scan_rows(struct graph_v2 *graph)
 	for (pos = 0; pos < size; pos++) {
 		int left = scan->row_left[pos];
 
-		scan->shift_left[pos] = graph_column_has_commit(&row->columns[pos])
-				     && left >= 0 && !continued_down(prev_row, row, left);
+		row->columns[pos].shift_left = graph_column_has_commit(&row->columns[pos])
+					    && left >= 0 && !continued_down(prev_row, row, left);
 	}
 
 	scan->commit_first = size;
@@ -626,6 +651,327 @@ graph_scan_rows(struct graph_v2 *graph)
 	}
 }
 
+static bool
+graph_cell_forks(const struct graph_cell *cell)
+{
+	if (!cell->continued_down)
+		return false;
+
+	if (!cell->continued_right)
+		return false;
+
+	if (!cell->continued_up)
+		return false;
+
+	return true;
+}
+
+static bool
+graph_cell_cross_merge(const struct graph_cell *cell)
+{
+	if (cell->empty)
+		return false;
+
+	if (!cell->continued_up && !cell->new_column && !cell->below_commit)
+		return false;
+
+	if (cell->shift_left && cell->continued_up_left)
+		return false;
+
+	if (cell->next_right)
+		return false;
+
+	if (cell->merge && cell->continued_up && cell->continued_right && cell->continued_left && cell->parent_down && !cell->next_right)
+		return true;
+
+	return false;
+}
+
+static bool
+graph_cell_vertical_merge(const struct graph_cell *cell)
+{
+	if (cell->empty)
+		return false;
+
+	if (!cell->continued_up && !cell->new_column && !cell->below_commit)
+		return false;
+
+	if (cell->shift_left && cell->continued_up_left)
+		return false;
+
+	if (cell->next_right)
+		return false;
+
+	if (!cell->matches_commit)
+		return false;
+
+	if (cell->merge && cell->continued_up && cell->continued_left && cell->parent_down && !cell->continued_right)
+		return true;
+
+	return false;
+}
+
+static bool
+graph_cell_cross_over(const struct graph_cell *cell)
+{
+	if (cell->empty)
+		return false;
+
+	if (!cell->continued_down)
+		return false;
+
+	if (!cell->continued_up && !cell->new_column && !cell->below_commit)
+		return false;
+
+	if (cell->shift_left)
+		return false;
+
+	if (cell->parent_right && cell->merge)
+		return true;
+
+	if (cell->flanked)
+		return true;
+
+	return false;
+}
+
+static bool
+graph_cell_turn_left(const struct graph_cell *cell)
+{
+	if (cell->matches_commit && cell->continued_right && !cell->continued_down)
+		return false;
+
+	if (cell->continue_shift)
+		return false;
+
+	if (cell->continued_up || cell->new_column || cell->below_commit) {
+		if (cell->matches_commit)
+			return true;
+
+		if (cell->shift_left)
+			return true;
+	}
+
+	return false;
+}
+
+static bool
+graph_cell_turn_down_cross_over(const struct graph_cell *cell)
+{
+	if (!cell->continued_down)
+		return false;
+
+	if (!cell->continued_right)
+		return false;
+
+	if (!cell->parent_right && !cell->flanked)
+		return false;
+
+	if (cell->flanked)
+		return true;
+
+	if (cell->merge)
+		return true;
+
+	return false;
+}
+
+static bool
+graph_cell_turn_down(const struct graph_cell *cell)
+{
+	if (!cell->continued_down)
+		return false;
+
+	if (!cell->continued_right)
+		return false;
+
+	return true;
+}
+
+static bool
+graph_cell_merge(const struct graph_cell *cell)
+{
+	if (cell->continued_down)
+		return false;
+
+	if (!cell->parent_down)
+		return false;
+
+	if (cell->parent_right)
+		return false;
+
+	if (cell->continued_right)
+		return false;
+
+	return true;
+}
+
+static bool
+graph_cell_multi_merge(const struct graph_cell *cell)
+{
+	if (!cell->parent_down)
+		return false;
+
+	if (!cell->parent_right && !cell->continued_right)
+		return false;
+
+	return true;
+}
+
+static bool
+graph_cell_vertical_bar(const struct graph_cell *cell)
+{
+	if (cell->empty)
+		return false;
+
+	if (cell->shift_left)
+		return false;
+
+	if (!cell->continued_down)
+		return false;
+
+	if (cell->continued_up)
+		return true;
+
+	if (cell->parent_right)
+		return false;
+
+	if (cell->flanked)
+		return false;
+
+	if (cell->continued_right)
+		return false;
+
+	return true;
+}
+
+static bool
+graph_cell_horizontal_bar(const struct graph_cell *cell)
+{
+	if (!cell->next_right)
+		return false;
+
+	if (cell->shift_left)
+		return true;
+
+	if (cell->continued_down)
+		return false;
+
+	if (!cell->parent_right && !cell->continued_right)
+		return false;
+
+	if ((cell->continued_up && !cell->continued_up_left))
+		return false;
+
+	if (!cell->below_commit)
+		return true;
+
+	return false;
+}
+
+static bool
+graph_cell_multi_branch(const struct graph_cell *cell)
+{
+	if (cell->continued_down)
+		return false;
+
+	if (!cell->continued_right)
+		return false;
+
+	if (cell->below_shift)
+		return false;
+
+	if (cell->continued_up || cell->new_column || cell->below_commit) {
+		if (cell->matches_commit)
+			return true;
+
+		if (cell->shift_left)
+			return true;
+	}
+
+	return false;
+}
+
+static enum graph_glyph
+graph_cell_glyph(const struct graph_cell *cell)
+{
+	if (cell->commit) {
+		if (cell->boundary)
+			return GRAPH_COMMIT_BOUNDARY;
+		if (cell->initial)
+			return GRAPH_COMMIT_INITIAL;
+		if (cell->merge)
+			return GRAPH_COMMIT_MERGE;
+		return GRAPH_COMMIT;
+	}
+
+	if (graph_cell_cross_merge(cell))
+		return GRAPH_CROSS_MERGE;
+
+	if (graph_cell_vertical_merge(cell))
+		return GRAPH_VERTICAL_MERGE;
+
+	if (graph_cell_cross_over(cell))
+		return GRAPH_CROSS_OVER;
+
+	if (graph_cell_vertical_bar(cell))
+		return GRAPH_VERTICAL_BAR;
+
+	if (graph_cell_turn_left(cell))
+		return GRAPH_TURN_LEFT;
+
+	if (graph_cell_multi_branch(cell))
+		return GRAPH_MULTI_BRANCH;
+
+	if (graph_cell_horizontal_bar(cell))
+		return GRAPH_HORIZONTAL_BAR;
+
+	if (graph_cell_forks(cell))
+		return GRAPH_FORKS;
+
+	if (graph_cell_turn_down_cross_over(cell))
+		return GRAPH_TURN_DOWN_CROSS_OVER;
+
+	if (graph_cell_turn_down(cell))
+		return GRAPH_TURN_DOWN;
+
+	if (graph_cell_merge(cell))
+		return GRAPH_MERGE;
+
+	if (graph_cell_multi_merge(cell))
+		return GRAPH_MULTI_MERGE;
+
+	return GRAPH_BLANK;
+}
+
+/* The symbol for `glyph` in `color`, which commits ignore. */
+static struct graph_symbol
+graph_make_symbol(enum graph_glyph glyph, int color)
+{
+	struct graph_symbol symbol;
+
+	assert(0 <= color && color < GRAPH_COLORS);
+	assert(GRAPH_BLANK + (GRAPH_GLYPHS - GRAPH_BLANK) * GRAPH_COLORS <= UCHAR_MAX + 1);
+	symbol.code = glyph < GRAPH_BLANK ? glyph
+		    : GRAPH_BLANK + (glyph - GRAPH_BLANK) * GRAPH_COLORS + color;
+
+	return symbol;
+}
+
+static enum graph_glyph
+graph_symbol_glyph(const struct graph_symbol *symbol)
+{
+	return symbol->code < GRAPH_BLANK ? symbol->code
+	     : GRAPH_BLANK + (symbol->code - GRAPH_BLANK) / GRAPH_COLORS;
+}
+
+static int
+graph_symbol_color(const struct graph_symbol *symbol)
+{
+	return symbol->code < GRAPH_BLANK ? GRAPH_COMMIT_COLOR
+	     : (symbol->code - GRAPH_BLANK) % GRAPH_COLORS;
+}
+
 static void
 graph_generate_symbols(struct graph_v2 *graph, struct graph_canvas *canvas)
 {
@@ -646,48 +992,47 @@ graph_generate_symbols(struct graph_v2 *graph, struct graph_canvas *canvas)
 	assert(0 <= commit_pos && commit_pos < size);
 
 	graph_scan_rows(graph);
-	realloc_graph_symbols(&canvas->symbols, canvas->size, size);
+	if (!realloc_graph_symbols(&canvas->symbols, canvas->size, size)) {
+		die("Failed to allocate graph symbols");
+	}
 	canvas->is_merge = merge;
 
 	for (pos = 0; pos < size; pos++) {
 		struct graph_column *column = &row->columns[pos];
-		struct graph_symbol *symbol = &column->symbol;
-		const struct graph_column *lane = graph_column_has_commit(column) ? column : &next_row->columns[pos];
+		const struct graph_column *prev = &prev_row->columns[pos];
+		const struct graph_column *next = &next_row->columns[pos];
+		const struct graph_column *lane = graph_column_has_commit(column) ? column : next;
+		struct graph_cell cell;
 
-		symbol->commit            = (pos == commit_pos);
-		symbol->boundary          = (pos == commit_pos && next_row->columns[pos].symbol.boundary);
-		symbol->initial           = initial;
-		symbol->merge             = merge;
+		cell.commit            = (pos == commit_pos);
+		cell.boundary          = (pos == commit_pos && next->boundary);
+		cell.initial           = initial;
+		cell.merge             = merge;
 
-		/* Reads the column's shift_left before it's set below, i.e.
-		 * the 0 that the column carried in from next_row. */
-		symbol->continued_down    = continued_down(row, next_row, pos);
-		symbol->continued_up      = continued_down(prev_row, row, pos);
-		symbol->continued_right   = scan->row_right[pos] < (pos < commit_pos ? commit_pos : size);
-		symbol->continued_left    = graph_column_has_commit(column)
-					    && scan->row_left[pos] >= (pos < commit_pos ? 0 : commit_pos);
-		symbol->continued_up_left = graph_column_has_commit(&prev_row->columns[pos])
-					    && scan->prev_left[pos] >= 0;
+		cell.continued_down    = column->id == next->id;
+		cell.continued_up      = continued_down(prev_row, row, pos);
+		cell.continued_right   = scan->row_right[pos] < (pos < commit_pos ? commit_pos : size);
+		cell.continued_left    = graph_column_has_commit(column)
+					 && scan->row_left[pos] >= (pos < commit_pos ? 0 : commit_pos);
+		cell.continued_up_left = graph_column_has_commit(prev) && scan->prev_left[pos] >= 0;
 
-		symbol->parent_down       = scan->parent_down[pos];
-		symbol->parent_right      = (pos > commit_pos && pos < scan->new_parent_last);
+		cell.parent_down       = scan->parent_down[pos];
+		cell.parent_right      = (pos > commit_pos && pos < scan->new_parent_last);
 
-		symbol->below_commit      = below_commit(pos, graph);
-		symbol->flanked           = (pos < commit_pos ? scan->commit_first < pos : scan->commit_last > pos);
-		symbol->next_right        = scan->next_right[pos] < size;
-		symbol->matches_commit    = column->id == graph->id;
+		cell.below_commit      = below_commit(pos, graph);
+		cell.flanked           = (pos < commit_pos ? scan->commit_first < pos : scan->commit_last > pos);
+		cell.next_right        = scan->next_right[pos] < size;
+		cell.matches_commit    = column->id == graph->id;
 
-		symbol->shift_left        = scan->shift_left[pos];
-		symbol->continue_shift    = (pos + 1 < size && scan->shift_left[pos + 1]);
-		symbol->below_shift       = prev_row->columns[pos].symbol.shift_left;
+		cell.shift_left        = column->shift_left;
+		cell.continue_shift    = (pos + 1 < size && column[1].shift_left);
+		cell.below_shift       = prev->shift_left;
 
-		symbol->new_column        = !graph_column_has_commit(&prev_row->columns[pos])
-					    || scan->prev_last[pos] < pos;
-		symbol->empty             = (!graph_column_has_commit(&row->columns[pos]));
+		cell.new_column        = !graph_column_has_commit(prev) || scan->prev_last[pos] < pos;
+		cell.empty             = !graph_column_has_commit(column);
 
-		symbol->color = graph_get_color(graph, graph_column_id(graph, lane));
-
-		canvas->symbols[canvas->size++] = *symbol;
+		canvas->symbols[canvas->size++] = graph_make_symbol(graph_cell_glyph(&cell),
+								    graph_get_color(graph, graph_column_id(graph, lane)));
 	}
 
 	graph_release_color(graph, graph->id);
@@ -743,420 +1088,69 @@ graph_add_commit(struct graph *graph_ref, struct graph_canvas *canvas,
 	return true;
 }
 
-static bool
-graph_symbol_forks(const struct graph_symbol *symbol)
-{
-	if (!symbol->continued_down)
-		return false;
-
-	if (!symbol->continued_right)
-		return false;
-
-	if (!symbol->continued_up)
-		return false;
-
-	return true;
-}
-
-static bool
-graph_symbol_cross_merge(const struct graph_symbol *symbol)
-{
-	if (symbol->empty)
-		return false;
-
-	if (!symbol->continued_up && !symbol->new_column && !symbol->below_commit)
-		return false;
-
-	if (symbol->shift_left && symbol->continued_up_left)
-		return false;
-
-	if (symbol->next_right)
-		return false;
-
-	if (symbol->merge && symbol->continued_up && symbol->continued_right && symbol->continued_left && symbol->parent_down && !symbol->next_right)
-		return true;
-
-	return false;
-}
-
-static bool
-graph_symbol_vertical_merge(const struct graph_symbol *symbol)
-{
-	if (symbol->empty)
-		return false;
-
-	if (!symbol->continued_up && !symbol->new_column && !symbol->below_commit)
-		return false;
-
-	if (symbol->shift_left && symbol->continued_up_left)
-		return false;
-
-	if (symbol->next_right)
-		return false;
-
-	if (!symbol->matches_commit)
-		return false;
-
-	if (symbol->merge && symbol->continued_up && symbol->continued_left && symbol->parent_down && !symbol->continued_right)
-		return true;
-
-	return false;
-}
-
-static bool
-graph_symbol_cross_over(const struct graph_symbol *symbol)
-{
-	if (symbol->empty)
-		return false;
-
-	if (!symbol->continued_down)
-		return false;
-
-	if (!symbol->continued_up && !symbol->new_column && !symbol->below_commit)
-		return false;
-
-	if (symbol->shift_left)
-		return false;
-
-	if (symbol->parent_right && symbol->merge)
-		return true;
-
-	if (symbol->flanked)
-		return true;
-
-	return false;
-}
-
-static bool
-graph_symbol_turn_left(const struct graph_symbol *symbol)
-{
-	if (symbol->matches_commit && symbol->continued_right && !symbol->continued_down)
-		return false;
-
-	if (symbol->continue_shift)
-		return false;
-
-	if (symbol->continued_up || symbol->new_column || symbol->below_commit) {
-		if (symbol->matches_commit)
-			return true;
-
-		if (symbol->shift_left)
-			return true;
-	}
-
-	return false;
-}
-
-static bool
-graph_symbol_turn_down_cross_over(const struct graph_symbol *symbol)
-{
-	if (!symbol->continued_down)
-		return false;
-
-	if (!symbol->continued_right)
-		return false;
-
-	if (!symbol->parent_right && !symbol->flanked)
-		return false;
-
-	if (symbol->flanked)
-		return true;
-
-	if (symbol->merge)
-		return true;
-
-	return false;
-}
-
-static bool
-graph_symbol_turn_down(const struct graph_symbol *symbol)
-{
-	if (!symbol->continued_down)
-		return false;
-
-	if (!symbol->continued_right)
-		return false;
-
-	return true;
-}
-
-static bool
-graph_symbol_merge(const struct graph_symbol *symbol)
-{
-	if (symbol->continued_down)
-		return false;
-
-	if (!symbol->parent_down)
-		return false;
-
-	if (symbol->parent_right)
-		return false;
-
-	if (symbol->continued_right)
-		return false;
-
-	return true;
-}
-
-static bool
-graph_symbol_multi_merge(const struct graph_symbol *symbol)
-{
-	if (!symbol->parent_down)
-		return false;
-
-	if (!symbol->parent_right && !symbol->continued_right)
-		return false;
-
-	return true;
-}
-
-static bool
-graph_symbol_vertical_bar(const struct graph_symbol *symbol)
-{
-	if (symbol->empty)
-		return false;
-
-	if (symbol->shift_left)
-		return false;
-
-	if (!symbol->continued_down)
-		return false;
-
-	if (symbol->continued_up)
-		return true;
-
-	if (symbol->parent_right)
-		return false;
-
-	if (symbol->flanked)
-		return false;
-
-	if (symbol->continued_right)
-		return false;
-
-	return true;
-}
-
-static bool
-graph_symbol_horizontal_bar(const struct graph_symbol *symbol)
-{
-	if (!symbol->next_right)
-		return false;
-
-	if (symbol->shift_left)
-		return true;
-
-	if (symbol->continued_down)
-		return false;
-
-	if (!symbol->parent_right && !symbol->continued_right)
-		return false;
-
-	if ((symbol->continued_up && !symbol->continued_up_left))
-		return false;
-
-	if (!symbol->below_commit)
-		return true;
-
-	return false;
-}
-
-static bool
-graph_symbol_multi_branch(const struct graph_symbol *symbol)
-{
-	if (symbol->continued_down)
-		return false;
-
-	if (!symbol->continued_right)
-		return false;
-
-	if (symbol->below_shift)
-		return false;
-
-	if (symbol->continued_up || symbol->new_column || symbol->below_commit) {
-		if (symbol->matches_commit)
-			return true;
-
-		if (symbol->shift_left)
-			return true;
-	}
-
-	return false;
-}
+/* The chars of each glyph. */
+static const struct {
+	const char *utf8;
+	const char *ascii;
+} graph_glyphs[GRAPH_GLYPHS] = {
+	[GRAPH_COMMIT]			= { " ∙", " *" },
+	[GRAPH_COMMIT_BOUNDARY]		= { " ◯", " o" },
+	[GRAPH_COMMIT_INITIAL]		= { " ◎", " I" },
+	[GRAPH_COMMIT_MERGE]		= { " ●", " M" },
+	[GRAPH_BLANK]			= { "  ", "  " },
+	[GRAPH_CROSS_MERGE]		= { "─┼", "-+" },
+	[GRAPH_CROSS_OVER]		= { "─│", "-|" },
+	[GRAPH_FORKS]			= { " ├", " +" },
+	[GRAPH_HORIZONTAL_BAR]		= { "──", "--" },
+	[GRAPH_MERGE]			= { "─╮", "-." },
+	[GRAPH_MULTI_BRANCH]		= { "─┴", "-+" },
+	[GRAPH_MULTI_MERGE]		= { "─┬", "-+" },
+	[GRAPH_TURN_DOWN]		= { " ╭", " ." },
+	[GRAPH_TURN_DOWN_CROSS_OVER]	= { "─╭", "-." },
+	[GRAPH_TURN_LEFT]		= { "─╯", "-'" },
+	[GRAPH_VERTICAL_BAR]		= { " │", " |" },
+	[GRAPH_VERTICAL_MERGE]		= { "─┤", "-|" },
+};
 
 static const char *
 graph_symbol_to_utf8(const struct graph_symbol *symbol)
 {
-	if (symbol->commit) {
-		if (symbol->boundary)
-			return " ◯";
-		else if (symbol->initial)
-			return " ◎";
-		else if (symbol->merge)
-			return " ●";
-		return " ∙";
-	}
-
-	if (graph_symbol_cross_merge(symbol))
-		return "─┼";
-
-	if (graph_symbol_vertical_merge(symbol))
-		return "─┤";
-
-	if (graph_symbol_cross_over(symbol))
-		return "─│";
-
-	if (graph_symbol_vertical_bar(symbol))
-		return " │";
-
-	if (graph_symbol_turn_left(symbol))
-		return "─╯";
-
-	if (graph_symbol_multi_branch(symbol))
-		return "─┴";
-
-	if (graph_symbol_horizontal_bar(symbol))
-		return "──";
-
-	if (graph_symbol_forks(symbol))
-		return " ├";
-
-	if (graph_symbol_turn_down_cross_over(symbol))
-		return "─╭";
-
-	if (graph_symbol_turn_down(symbol))
-		return " ╭";
-
-	if (graph_symbol_merge(symbol))
-		return "─╮";
-
-	if (graph_symbol_multi_merge(symbol))
-		return "─┬";
-
-	return "  ";
+	return graph_glyphs[graph_symbol_glyph(symbol)].utf8;
 }
 
 static const chtype *
 graph_symbol_to_chtype(const struct graph_symbol *symbol)
 {
+	/* Not static, because the terminal decides what the ACS names stand for. */
+	const chtype glyphs[GRAPH_GLYPHS][2] = {
+		[GRAPH_COMMIT]			= { ' ',	'o' },
+		[GRAPH_COMMIT_BOUNDARY]		= { ' ',	'o' },
+		[GRAPH_COMMIT_INITIAL]		= { ' ',	'I' },
+		[GRAPH_COMMIT_MERGE]		= { ' ',	'M' },
+		[GRAPH_BLANK]			= { ' ',	' ' },
+		[GRAPH_CROSS_MERGE]		= { ACS_HLINE,	ACS_PLUS },
+		[GRAPH_CROSS_OVER]		= { ACS_HLINE,	ACS_VLINE },
+		[GRAPH_FORKS]			= { ' ',	ACS_LTEE },
+		[GRAPH_HORIZONTAL_BAR]		= { ACS_HLINE,	ACS_HLINE },
+		[GRAPH_MERGE]			= { ACS_HLINE,	ACS_URCORNER },
+		[GRAPH_MULTI_BRANCH]		= { ACS_HLINE,	ACS_BTEE },
+		[GRAPH_MULTI_MERGE]		= { ACS_HLINE,	ACS_TTEE },
+		[GRAPH_TURN_DOWN]		= { ' ',	ACS_ULCORNER },
+		[GRAPH_TURN_DOWN_CROSS_OVER]	= { ACS_HLINE,	ACS_ULCORNER },
+		[GRAPH_TURN_LEFT]		= { ACS_HLINE,	ACS_LRCORNER },
+		[GRAPH_VERTICAL_BAR]		= { ' ',	ACS_VLINE },
+		[GRAPH_VERTICAL_MERGE]		= { ACS_HLINE,	ACS_RTEE },
+	};
 	static chtype graphics[2];
 
-	if (symbol->commit) {
-		graphics[0] = ' ';
-		if (symbol->boundary)
-			graphics[1] = 'o';
-		else if (symbol->initial)
-			graphics[1] = 'I';
-		else if (symbol->merge)
-			graphics[1] = 'M';
-		else
-			graphics[1] = 'o'; //ACS_DIAMOND; //'*';
-		return graphics;
-
-	} else if (graph_symbol_cross_merge(symbol)) {
-		graphics[0] = ACS_HLINE;
-		graphics[1] = ACS_PLUS;
-
-	} else if (graph_symbol_vertical_merge(symbol)) {
-		graphics[0] = ACS_HLINE;
-		graphics[1] = ACS_RTEE;
-
-	} else if (graph_symbol_cross_over(symbol)) {
-		graphics[0] = ACS_HLINE;
-		graphics[1] = ACS_VLINE;
-
-	} else if (graph_symbol_vertical_bar(symbol)) {
-		graphics[0] = ' ';
-		graphics[1] = ACS_VLINE;
-
-	} else if (graph_symbol_turn_left(symbol)) {
-		graphics[0] = ACS_HLINE;
-		graphics[1] = ACS_LRCORNER;
-
-	} else if (graph_symbol_multi_branch(symbol)) {
-		graphics[0] = ACS_HLINE;
-		graphics[1] = ACS_BTEE;
-
-	} else if (graph_symbol_horizontal_bar(symbol)) {
-		graphics[0] = graphics[1] = ACS_HLINE;
-
-	} else if (graph_symbol_forks(symbol)) {
-		graphics[0] = ' ';
-		graphics[1] = ACS_LTEE;
-
-	} else if (graph_symbol_turn_down_cross_over(symbol)) {
-		graphics[0] = ACS_HLINE;
-		graphics[1] = ACS_ULCORNER;
-
-	} else if (graph_symbol_turn_down(symbol)) {
-		graphics[0] = ' ';
-		graphics[1] = ACS_ULCORNER;
-
-	} else if (graph_symbol_merge(symbol)) {
-		graphics[0] = ACS_HLINE;
-		graphics[1] = ACS_URCORNER;
-
-	} else if (graph_symbol_multi_merge(symbol)) {
-		graphics[0] = ACS_HLINE;
-		graphics[1] = ACS_TTEE;
-
-	} else {
-		graphics[0] = graphics[1] = ' ';
-	}
-
+	memcpy(graphics, glyphs[graph_symbol_glyph(symbol)], sizeof(graphics));
 	return graphics;
 }
 
 static const char *
 graph_symbol_to_ascii(const struct graph_symbol *symbol)
 {
-	if (symbol->commit) {
-		if (symbol->boundary)
-			return " o";
-		else if (symbol->initial)
-			return " I";
-		else if (symbol->merge)
-			return " M";
-		return " *";
-	}
-
-	if (graph_symbol_cross_merge(symbol))
-		return "-+";
-
-	if (graph_symbol_vertical_merge(symbol))
-		return "-|";
-
-	if (graph_symbol_cross_over(symbol))
-		return "-|";
-
-	if (graph_symbol_vertical_bar(symbol))
-		return " |";
-
-	if (graph_symbol_turn_left(symbol))
-		return "-'";
-
-	if (graph_symbol_multi_branch(symbol))
-		return "-+";
-
-	if (graph_symbol_horizontal_bar(symbol))
-		return "--";
-
-	if (graph_symbol_forks(symbol))
-		return " +";
-
-	if (graph_symbol_turn_down_cross_over(symbol))
-		return "-.";
-
-	if (graph_symbol_turn_down(symbol))
-		return " .";
-
-	if (graph_symbol_merge(symbol))
-		return "-.";
-
-	if (graph_symbol_multi_merge(symbol))
-		return "-+";
-
-	return "  ";
+	return graph_glyphs[graph_symbol_glyph(symbol)].ascii;
 }
 
 static void
@@ -1166,10 +1160,9 @@ graph_foreach_symbol(const struct graph *graph, const struct graph_canvas *canva
 	int i;
 
 	for (i = 0; i < canvas->size; i++) {
-		struct graph_symbol *symbol = &canvas->symbols[i];
-		int color_id = symbol->commit ? GRAPH_COMMIT_COLOR : symbol->color;
+		const struct graph_symbol *symbol = &canvas->symbols[i];
 
-		if (fn(data, graph, symbol, color_id, i == 0))
+		if (fn(data, graph, symbol, graph_symbol_color(symbol), i == 0))
 			break;
 	}
 }
