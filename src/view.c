@@ -1600,11 +1600,17 @@ view_column_info_update(struct view *view, struct line *line)
 		return false;
 
 	for (column = view->columns; column; column = column->next) {
-		const char *text = view_column_text(view, &column_data, column);
 		int width = 0;
 		int maxwidth = 0;
 
 		switch (column->type) {
+		case VIEW_COLUMN_COMMIT_TITLE:
+		case VIEW_COLUMN_SECTION:
+		case VIEW_COLUMN_TEXT:
+			/* These are drawn as wide as their text is, so don't
+			 * spend time on measuring it. */
+			continue;
+
 		case VIEW_COLUMN_AUTHOR:
 			width = column->opt.author.width;
 			maxwidth = MAXWIDTH(column->opt.author.maxwidth);
@@ -1613,9 +1619,6 @@ view_column_info_update(struct view *view, struct line *line)
 		case VIEW_COLUMN_COMMITTER:
 			width = column->opt.committer.width;
 			maxwidth = MAXWIDTH(column->opt.committer.maxwidth);
-			break;
-
-		case VIEW_COLUMN_COMMIT_TITLE:
 			break;
 
 		case VIEW_COLUMN_DATE:
@@ -1664,18 +1667,12 @@ view_column_info_update(struct view *view, struct line *line)
 			maxwidth = MAXWIDTH(column->opt.ref.maxwidth);
 			break;
 
-		case VIEW_COLUMN_SECTION:
-			break;
-
 		case VIEW_COLUMN_STATUS:
-			break;
-
-		case VIEW_COLUMN_TEXT:
 			break;
 		}
 
-		if (*text && !width)
-			width = utf8_width(text);
+		if (!width)
+			width = utf8_width(view_column_text(view, &column_data, column));
 
 		if ((maxwidth > 0) && (width > maxwidth))
 			width = maxwidth;
