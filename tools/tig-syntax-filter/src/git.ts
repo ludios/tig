@@ -184,9 +184,15 @@ class blob_batcher {
 	private discard_left = 0;
 	broken = false;
 
+	/**
+	 * @param dir   The common git directory of the object store.  git gets
+	 *              it as --git-dir, since with safe.bareRepository set to
+	 *              explicit, it refuses to find a bare repository by itself.
+	 * @param mode  See above.
+	 */
 	constructor(dir: string, mode: "command" | "batch") {
 		this.mode = mode;
-		this.child = spawn("git", ["-C", dir, "cat-file",
+		this.child = spawn("git", [`--git-dir=${dir}`, "cat-file",
 			mode === "command" ? "--batch-command" : "--batch"], {
 			stdio: ["pipe", "pipe", "ignore"],
 		});
@@ -358,7 +364,10 @@ async function get_batcher(dir: string): Promise<blob_batcher> {
  */
 export async function cat_blob(cwd: string, oid: string): Promise<blob_result | null> {
 	const info = await repo_info(cwd);
-	const store = info?.common_dir ?? cwd;
+	if (info === null) {
+		return null;
+	}
+	const store = info.common_dir;
 	const key = store + "\0" + oid;
 	const cached = blob_cache.get(key);
 	if (cached !== undefined) {

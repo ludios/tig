@@ -66,3 +66,32 @@ describe("cat_blob batching", () => {
 		expect(a).toBe(b);   // literally the same shared result object
 	});
 });
+
+/** Run git in `dir`; returns its output without the final newline. */
+function git(dir: string, args: string[], input = ""): string {
+	return execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", input }).trimEnd();
+}
+
+describe("a worktree of a bare repository", () => {
+	it("has its blobs found when safe.bareRepository is explicit", async () => {
+		const config_file = join(repo, "gitconfig");
+		const bare = join(repo, "bare.git");
+		const worktree = join(repo, "worktree");
+		const old_global = process.env["GIT_CONFIG_GLOBAL"];
+		await writeFile(config_file, "[safe]\n\tbareRepository = explicit\n[user]\n\tname = a\n\temail = a@example.com\n");
+		git(repo, ["init", "-q", "--bare", bare]);
+		process.env["GIT_CONFIG_GLOBAL"] = config_file;
+		try {
+			git(repo, [`--git-dir=${bare}`, "worktree", "add", "-q", "--orphan", worktree]);
+			const oid = git(worktree, ["hash-object", "-w", "--stdin"], "in a bare repository");
+			expect((await cat_blob(worktree, oid))?.content.toString("utf8")).toBe("in a bare repository");
+		} finally {
+			shed_git_state();
+			if (old_global === undefined) {
+				delete process.env["GIT_CONFIG_GLOBAL"];
+			} else {
+				process.env["GIT_CONFIG_GLOBAL"] = old_global;
+			}
+		}
+	});
+});
