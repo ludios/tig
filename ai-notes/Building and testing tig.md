@@ -10,7 +10,7 @@
 
 ## Running the tests
 
-- Tests need a pty. Each test sources `libtest.sh` through `$PATH`, which make sets to include `test/tools` and `src`. Run all of them with `nix-shell -p ncurses --run "script -qec 'make test' /dev/null"`, or one with e.g. `make test/diff/diff-stat-test` (also under `script`).
+- Tests need a pty. Each test sources `libtest.sh` through `$PATH`, which make sets to include `test/tools` and `src`. Run all of them with `nix-shell -p ncurses --run "script -qec 'make test' /dev/null"`, or one with e.g. `make test/diff/diff-stat-test` (also under `script`). The tests don't depend on each other: ten `make -k TEST...` processes with a tenth of the tests each, each under its own `script`, run the whole suite in about 7 s.
 - By default, `assert_equals` ignores differences in whitespace, so alignment and tab bugs pass. Use `assert_equals 'x.screen' strict <<EOF` for those.
 - Test scripts run under `set -eu`. A command that is expected to fail, even inside `( ... )`, aborts the whole test, and make reports "No test results found" if an assertion didn't run yet. Capture its status with `code=0; cmd || code="$?"`.
 - `test_tig` gives tig the test's own stdin, so a call from a helper that is fed by a heredoc puts tig in pager mode. `test_tig` also clobbers a shell variable named `name`. `libtest.sh` sets `IFS` to tab and newline, so an unquoted `$args` doesn't split at spaces; pass arguments explicitly. Several `test_tig` runs in one test are fine if each has its own `steps` and screen name.
@@ -24,7 +24,12 @@
 - `TIGRC_SYSTEM=/dev/null` drops all default bindings. A `:` in a `TIG_SCRIPT` is then an unknown key, and tig hangs waiting on the tty. Point `TIGRC_SYSTEM` at the repository's `tigrc` instead.
 - A child made by `pty.fork` is in an orphaned process group, so the kernel discards the job-control stops (SIGTSTP, SIGTTIN, SIGTTOU) sent to it. To test a real Ctrl-Z and `fg`, run tig from `bash --norc -i` inside the pty.
 
+## Finding crashes
+
+- Build with `make src/tig CFLAGS="-g -O1 -DDEBUG -fsanitize=address,undefined -fno-sanitize-recover=undefined" LDFLAGS="-fsanitize=address,undefined"` (`-DDEBUG` turns on the asserts), then press random keys through `pty.fork`, with changes of the window size and `:set` commands between them. Eight seeds of 40 s each found a poll of a closed pipe on 2026-12-25 that all tests had missed. Windows of 3 to 6 rows run into an old assertion in `redraw_view_from()`, so keep to 9 rows or more.
+
 ## Syntax daemons started by tests
 
+- `libtest.sh` gives the tests a private `TIG_SYNTAX_SOCKET` and `TIG_SYNTAX_DAEMON=false`. Before 2026-12-25 it didn't, and `make test` could start a daemon on the user's own socket.
 - Never run `pkill -f 'start[.]mjs'`: the pattern also matches the user's installed daemon (`node .../src/start.mjs`), which serves their running tig sessions (this happened on 2026-09-28). Kill only your own daemon, found by its socket: `doc/slop/benchmarks/kill-sock-daemon.sh SOCK`.
 - A daemon keeps running the TypeScript that it started with, so restart it after editing `src/*.ts`. Without `TIG_SYNTAX_SOCKET`, the client picks the socket `$XDG_RUNTIME_DIR/tig-syntax-<build id>.sock` (or one in `/tmp`; see `socket_path()` in the client), where the id is a hash of the daemon's sources that `client/Makefile` bakes into the client. A client rebuilt after TypeScript edits therefore starts a fresh daemon, unless `TIG_SYNTAX_SOCKET` names a socket on which an old daemon still listens.

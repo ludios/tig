@@ -458,7 +458,8 @@ runs/line (E5's quadratic path is real, though bounded at current caps).
   semantics in the protocol, it is not a small tweak.)
 - **A5. Heartbeat / progress frames. [PARTIALLY DONE 2026-08-10]**  The
   `P` keepalive frame now exists: the daemon probes half-closed
-  connections with it every 500 ms (so a killed client EPIPEs the probe
+  connections with it every 500 ms, since 2026-12-25 every 50 ms (so a
+  killed client EPIPEs the probe
   and cancels its abandoned tokenization — implemented as part of the
   A2/A9 follow-up; since 2026-11-24 also connections whose input the
   daemon has paused, with more than 8 MiB of sections queued), and the
@@ -739,8 +740,11 @@ runs/line (E5's quadratic path is real, though bounded at current caps).
   e.g. a giant minified one — accumulates and gets re-concatenated per
   chunk; cap the carry size);
   `pending.shift()` and `Buffer.subarray` retaining large backing buffers
-  in `BlobBatcher`; the client never compacting its acknowledged spool
-  prefix (the 64 MB cap counts total bytes, not unacknowledged bytes).
+  in `BlobBatcher`.  The client's 64 MB cap counts all bytes of the diff,
+  not only the unacknowledged ones, and that is good: a cap on the latter
+  was tried on 2026-12-25, and then a diff of 134 MB took over 100 s
+  instead of appearing raw after 0.3 s.  (Cold nixpkgs history is colored
+  at about 50 KB of diff per second.)
 - **C10. Negative cache + in-flight coalescing.**  Cache the *decisions*,
   not just the data, so reopening a pathological or unhighlightable file
   doesn't rediscover the failure — but key each verdict by what it actually
@@ -917,6 +921,11 @@ fake daemon is ready to become the CI regression test for A0.
    grammar stack reaches depth ~120), so it gains less.  The budget went
    to 45 s with no fail-fast verdicts, and the size limits went up (see
    the README).
+   **Extended 2026-12-25**: a side also copies the states of the version of
+   its file that was rendered last, in whatever commit.  300 nixpkgs
+   commits in order, from an empty cache: 26 → 13 s in all, p90 173 →
+   51 ms (newer half) and 87 → 23 ms (older half); hackage-packages.nix
+   7.8 → 0.9 s after its first view.
 8. **C1, B4, B5, C10–C12 — DONE (2026-08-10)**:
    - C1: persistent `git check-attr --stdin -z` child per worktree +
      per-repo driver config cache; **many-small first visit 1124 → 367 ms

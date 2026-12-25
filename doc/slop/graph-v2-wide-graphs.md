@@ -170,11 +170,33 @@ roughly 800M symbols (most of the 3.2 GB at 4 bytes each), still costs ~16 s
 over v1.  The per-row work is now mostly `graph_generate_symbols()` itself
 and `graph_id_index_scan()`.
 
+## Rewritten on 2026-12-25
+
+The section above describes the code from September.  Since then:
+
+- `struct graph_id` is the only record of a commit ID, and an ID is compared
+  by its pointer.  It holds the ID's color and the positions that
+  `graph_scan_rows()` used to look up, so both hash tables keyed by pointers
+  (`graph_id_index_scan()` and the color table) are gone.
+- A symbol is one byte (glyph and color) instead of 4 bytes of flags.  The
+  flags live in scratch cells for the row that is being rendered.
+- A row takes three passes over its columns instead of fourteen.
+
+Glyphs (utf-8, ascii and curses) and colors are identical to the old code on
+40k nixpkgs commits, 15k in date order, two boundary ranges, 40k vscode
+`--all`, this repo, 6 generated histories and 6000 random ones.
+
+| all of nixpkgs, both at once, load average 30–50 | time   | tig's CPU | peak RSS |
+|--------------------------------------------------|--------|-----------|----------|
+| before                                           | 45.9 s | 50.9 s    | 3.25 GB  |
+| after                                            | 28.8 s | 35.9 s    | 1.08 GB  |
+
+(On a quieter machine, "before" took the 22.3 s of the table above.)
+
 ## Still unsolved after that: memory O(n·W)
 
-Each line keeps W 4-byte `struct graph_symbol`s.  Full nixpkgs ≈ 1M × ~900 ×
-4 B ≈ 3.6 GB, consistent with 2.3 GB RSS halfway through (3.3 GB peak for a
-full load after the fix).  Bounding this means storing/drawing at most K
+Each line keeps W 1-byte `struct graph_symbol`s (4 bytes until 2026-12-25).
+Full nixpkgs ≈ 1M × ~900 B ≈ 0.9 GB.  Bounding this means storing/drawing at most K
 lanes per line (with some overflow glyph).  That changes output and needs a UI
 decision (cap value, option name, glyph), so **ask the user** before doing it.
 Since titles are already invisible at these widths, a cap would also make the
@@ -195,11 +217,8 @@ view readable again.
    cmp old.txt new.txt
    ```
 
-   Glyph output is not enough on its own.  Many flag combinations map to
-   the same glyph, and it doesn't show `symbol->color` at all, which the
-   `colors_get_color()` follow-on changes.  Add a test-graph flag that dumps
-   each symbol's raw bits, color included, and diff that too.  Repeat on
-   more histories (this repo, `~/cloned/vscode`, nixpkgs at 50k+ once it's
+   Add `--colors` to compare the colors, too, and repeat without
+   `--ascii`.  Repeat on more histories (this repo, `~/cloned/vscode`, nixpkgs at 50k+ once it's
    fast).
 3. Timing: the test-graph run above takes 6.7 s on the 20k log today and
    needs no pty.  End to end (the binary path must be absolute:
@@ -218,8 +237,8 @@ view readable again.
 ## Workaround
 
 `set main-view-commit-title-graph = v1`, which `doc/tigrc.5.adoc` already
-recommends for large repositories.  After the fix, v1 is still ~4× faster
-than v2 on the full nixpkgs history.
+recommends for large repositories.  After the fix of September, v1 was
+still ~4× faster than v2 on the full nixpkgs history.
 
 ## Out of scope here, found in the same investigation
 

@@ -6,6 +6,7 @@ How the daemon copes (in `tools/tig-syntax-filter/src/highlight.ts`):
 
 - For each document, it caches the grammar state at the start of each line that it has tokenized, and the lines that it has rendered, within the cache's budget (`TIG_SYNTAX_LINE_CACHE_MB`). A retry or a deeper request resumes from the last cached state.
 - `highlight_sides()` copies a state from one side to the other where the two sides' lines are aligned, have the same text and language, and start in equal states. This relies on the rule that VS Code's retokenization after an edit relies on: the same text from the same state ends in the same state.
+- The side that goes first, or is alone, copies states in the same way from the last version of the file that was rendered (`last_versions`, since 2026-12-25). `align_versions()` guesses which lines correspond. Only a reference to that version is kept, because the lines of a giant file take more memory than its states; reading them again takes a fraction of a second.
 - Like VS Code, it leaves lines of 20,000 or more UTF-16 units untokenized.
 - `HighlightPass.store()` builds a cache entry that always fits: the longest prefix of states that fits, then as many renderings as fit beside them. When it has to cut the states short, it logs a warning that names `TIG_SYNTAX_LINE_CACHE_MB`.
 - A pass checks its deadline and cancellation before every line, but it awaits only when it yields (after 128 grammar runs or 50 ms, whichever comes first; copied states don't count as runs). When it awaited on every line, a language load could rebuild the grammar without the pass noticing.
@@ -19,7 +20,6 @@ Measured on xclank: JavaScript tokenizes at about 24k lines/s. A cold HEAD takes
 Offered, not done:
 
 - worker threads (A3);
-- a cache-only peer for a side without rows, so that pure insertions can reuse the warm preimage;
 - accounting state size per grammar (the estimate of 80 B per line is low for HTML, which takes about 320 B);
 - letting a deeper request join a shallower pass on the same document, instead of starting a second pass.
 
