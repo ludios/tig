@@ -23,7 +23,7 @@ import { configure, getConsoleSink, getLogger } from "@logtape/logtape";
 import { getFileSink } from "@logtape/file";
 import { SectionSplitter, type diff_section } from "./diff_parser.ts";
 import { config } from "./config.ts";
-import { shed_git_state } from "./git.ts";
+import { recheck_repo, shed_git_state } from "./git.ts";
 import { init_highlighter } from "./highlight.ts";
 import { process_section } from "./process.ts";
 
@@ -150,6 +150,7 @@ function handle_connection(socket: net.Socket): Promise<void> {
 					return;
 				}
 				cwd = header_buf.subarray(nl + 1, nl + 1 + cwd_len).toString("utf8");
+				queue = recheck_repo(cwd);
 				const rest = header_buf.subarray(nl + 1 + cwd_len);
 				header_buf = Buffer.alloc(0);
 				if (rest.length > 0) {

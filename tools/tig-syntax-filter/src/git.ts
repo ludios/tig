@@ -22,7 +22,7 @@
 import { execFile, spawn, type ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import { promisify } from "node:util";
-import { open, realpath, type FileHandle } from "node:fs/promises";
+import { open, realpath, stat, type FileHandle } from "node:fs/promises";
 import { constants as fs_constants } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { createHash } from "node:crypto";
@@ -67,8 +67,10 @@ export interface repo_identity {
 	toplevel: string | null;
 }
 
-/** Cache of `cwd` -> resolved identity (null = not a repository). */
-const repo_cache = new Map<string, repo_identity | null>();
+/** Cache of `cwd` -> resolved identity (null = not a repository), with the
+ * dir_stamp() that the common git directory had then.  recheck_repo()
+ * drops outdated entries. */
+const repo_cache = new Map<string, { info: repo_identity | null, stamp: string | null }>();
 
 /** Cache of `toplevel\0path` -> whether a textconv diff driver applies. */
 const textconv_cache = new Map<string, boolean>();
@@ -98,17 +100,59 @@ async function rev_parse_one(cwd: string, flag: string): Promise<string | null> 
 	}
 }
 
+/** What tells the file or directory at `path` from a later one at the same
+ * path, or null when there is none. */
+async function dir_stamp(path: string): Promise<string | null> {
+	try {
+		const st = await stat(path, { bigint: true });
+		return `${st.dev}:${st.ino}:${st.birthtimeNs}`;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Forget the cached identity of the repository at `cwd` if it is outdated:
+ * the repository is gone, or was replaced by another one at the same path,
+ * or there is one now where there was none, be it in a directory between
+ * the old one's top level and `cwd`.  The daemon calls this once per
+ * connection, as it takes no more than a stat() or a few.
+ */
+export async function recheck_repo(cwd: string): Promise<void> {
+	const cached = repo_cache.get(cwd);
+	if (cached === undefined) {
+		return;
+	}
+	if (cached.info !== null) {
+		const { common_dir, toplevel } = cached.info;
+		let current = await dir_stamp(common_dir) === cached.stamp;
+		if (toplevel !== null) {
+			for (let dir = cwd; current && dir.startsWith(toplevel + sep); dir = dirname(dir)) {
+				current = await dir_stamp(join(dir, ".git")) === null;
+			}
+		}
+		if (current) {
+			return;
+		}
+		logger.info("the repository at {cwd} changed", { cwd });
+		// The child still has the old object store open.
+		batchers.get(common_dir)?.kill();
+		batchers.delete(common_dir);
+	}
+	repo_cache.delete(cwd);
+}
+
 /**
  * Resolve the canonical identity of the repository containing `cwd`, or
  * null when git can't find its common directory (e.g. outside any
- * repository).  Costs a few git spawns per distinct cwd, cached
- * for the daemon's lifetime.  Every field is validated, because old git
+ * repository).  Costs a few git spawns per distinct cwd, cached until
+ * recheck_repo() finds a change.  Every field is validated, because old git
  * echoes unknown rev-parse options and exits 0.
  */
 export async function repo_info(cwd: string): Promise<repo_identity | null> {
 	const cached = repo_cache.get(cwd);
 	if (cached !== undefined) {
-		return cached;
+		return cached.info;
 	}
 	// --git-common-dir (git >= 2.5) may print a cwd-relative path.
 	const common_raw = await rev_parse_one(cwd, "--git-common-dir");
@@ -124,7 +168,8 @@ export async function repo_info(cwd: string): Promise<repo_identity | null> {
 				? toplevel_raw : null,
 		};
 	}
-	repo_cache.set(cwd, result);
+	const stamp = result === null ? null : await dir_stamp(result.common_dir);
+	repo_cache.set(cwd, { info: result, stamp });
 	return result;
 }
 
@@ -619,4 +664,5 @@ export function shed_git_state(): void {
 	textconv_cache.clear();
 	driver_cache.clear();
 	attr_fresh_since.clear();
+	repo_cache.clear();
 }

@@ -1,15 +1,15 @@
 /**
  * git.ts blob fetching: rejecting an oversized blob without disturbing
- * other requests, recovering after idle shedding, and sharing concurrent
- * fetches of one blob.
+ * other requests, recovering after idle shedding, sharing concurrent
+ * fetches of one blob, and noticing another repository at the same path.
  */
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cat_blob, content_identity, has_textconv, shed_git_state, MAX_BLOB_BYTES } from "../src/git.ts";
+import { cat_blob, content_identity, has_textconv, recheck_repo, shed_git_state, MAX_BLOB_BYTES } from "../src/git.ts";
 
 let repo: string;
 let big_oid: string;
@@ -71,6 +71,40 @@ describe("cat_blob batching", () => {
 function git(dir: string, args: string[], input = ""): string {
 	return execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", input }).trimEnd();
 }
+
+/** The text of a blob, as the daemon gets it for a new connection from `dir`. */
+async function blob_text(dir: string, oid: string): Promise<string | undefined> {
+	await recheck_repo(dir);
+	return (await cat_blob(dir, oid))?.content.toString("utf8");
+}
+
+describe("recheck_repo", () => {
+	it("notices a repository created anew at the same path", async () => {
+		const dir = join(repo, "anew");
+		for (const text of ["first", "second"]) {
+			await mkdir(dir);
+			git(dir, ["init", "-q"]);
+			expect(await blob_text(dir, git(dir, ["hash-object", "-w", "--stdin"], text))).toBe(text);
+			await rm(dir, { recursive: true });
+		}
+	});
+
+	it("notices a repository created inside of another, or where there was none", async () => {
+		const outside = await mkdtemp(join(tmpdir(), "tig-syntax-git-test-"));
+		try {
+			for (const top of [repo, outside]) {
+				const inner = join(top, "a");
+				const dir = join(inner, "b");
+				await mkdir(dir, { recursive: true });
+				expect(await blob_text(dir, small_oid)).toBe(top === repo ? "hello blob\n" : undefined);
+				git(inner, ["init", "-q"]);
+				expect(await blob_text(dir, git(dir, ["hash-object", "-w", "--stdin"], "inner"))).toBe("inner");
+			}
+		} finally {
+			await rm(outside, { recursive: true });
+		}
+	});
+});
 
 describe("a worktree of a bare repository", () => {
 	it("has its blobs found when safe.bareRepository is explicit", async () => {
