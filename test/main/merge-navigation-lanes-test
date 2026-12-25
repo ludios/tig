@@ -26,6 +26,7 @@ in_work_dir create_nested_merge_history
 master_merge="$(in_work_dir git rev-parse master)"
 side_merge="$(in_work_dir git rev-parse side)"
 in_work_dir git log --topo-order --pretty=raw > "$HOME/log-without-parents"
+in_work_dir git log --topo-order --pretty=raw --decorate=short > "$HOME/log-with-refs"
 
 both_ways="
 	:1
@@ -55,6 +56,10 @@ EOF
 	steps "$both_ways"
 	test_tig --pretty=raw < "$HOME/log-without-parents"
 
+	# Names of refs, such as "(HEAD -> master)", aren't parents.
+	steps "$both_ways"
+	test_tig --pretty=raw < "$HOME/log-with-refs"
+
 	# The view has only the first parent of each merge.
 	steps "
 		:2
@@ -65,4 +70,4 @@ EOF
 done
 
 assert_equals stderr < /dev/null
-assert_vars 27
+assert_vars 39

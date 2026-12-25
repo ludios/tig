@@ -471,6 +471,12 @@ main_read(struct view *view, struct buffer *buf, bool force_stop)
 
 		author = io_memchr(buf, line, 0);
 
+		/* The names of refs may follow the parents: "(HEAD -> main)". */
+		parent = strstr(line, " (");
+		if (parent) {
+			*parent = 0;
+		}
+
 		parent = strchr(line, ' ');
 		second_parent = parent ? strchr(parent + 1, ' ') : NULL;
 		state->header_parents = parent ? -1 : 0;
