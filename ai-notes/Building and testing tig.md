@@ -26,7 +26,9 @@
 
 ## Finding crashes
 
-- Build with `make src/tig CFLAGS="-g -O1 -DDEBUG -fsanitize=address,undefined -fno-sanitize-recover=undefined" LDFLAGS="-fsanitize=address,undefined"` (`-DDEBUG` turns on the asserts), then press random keys through `pty.fork`, with changes of the window size and `:set` commands between them. Eight seeds of 40 s each found a poll of a closed pipe on 2026-12-25 that all tests had missed. Windows of 3 to 6 rows run into an old assertion in `redraw_view_from()`, so keep to 9 rows or more.
+- Build with `make src/tig CFLAGS="-g -O1 -DDEBUG -fsanitize=address,undefined -fno-sanitize-recover=undefined" LDFLAGS="-fsanitize=address,undefined"` (`-DDEBUG` turns on the asserts), then press random keys through `pty.fork`, with changes of the window size and `:set` commands between them. On 2026-12-25, this found a poll of a closed pipe, addresses computed from NULL, and `:back` leaving the view's lines, all of which the tests had missed; afterwards, 14 seeds of 150 s each (600 runs) found nothing. To shorten a sequence that fails, drop runs of keys, then single keys, for as long as it still fails.
+- Windows of 3 to 6 rows run into an old assertion in `redraw_view_from()`, or end tig with "Failed to create diff view" when it splits them, so keep to 9 rows or more.
+- A `TIG_SCRIPT` waits until the views have loaded before each command, so the tests can't notice what tig does with a key while a view loads. Use a pty and a filter such as `sh -c 'cat; sleep 3'` for that: the next output should come within milliseconds of the key.
 
 ## Syntax daemons started by tests
 
