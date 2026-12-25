@@ -15,6 +15,8 @@ describe("languages that a grammar embeds lazily", () => {
 	it.each([
 		["markdown", "```python\ndef f(x): return 1\n```", "python"],
 		["markdown", "```js\nconst x = 1;\n```", "javascript"],
+		["markdown", "```c++\nint f() { return 1; }\n```", "cpp"],
+		["markdown", "~~~~ Ruby\ndef f = 1\n~~~~", "ruby"],
 		["vue", "<script lang=\"ts\">\nconst x: number = 1;\n</script>", "typescript"],
 	])("colors code in %s: %j", async (lang, document, code_lang) => {
 		const code = document.split("\n")[1]!;

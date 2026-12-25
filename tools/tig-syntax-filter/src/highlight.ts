@@ -230,6 +230,10 @@ export async function ensure_lang(lang: string): Promise<boolean> {
 	return attempt;
 }
 
+/** The name of the language after the fence of a Markdown code block, up to
+ * a character that ends it in shiki's grammar for Markdown. */
+const FENCED_LANG = /(?:`{3,}|~{3,})[ \t]*([^\s`,:?{]+)/g;
+
 /**
  * Load the grammars for `text`, a document in `lang`: that of `lang`, and
  * those of the languages that the text seems to embed, such as in the
@@ -243,7 +247,13 @@ export async function ensure_document_langs(lang: string, text: string): Promise
 		return false;
 	}
 	if (lazy_embedders.has(lang)) {
-		await Promise.all(guessEmbeddedLanguages(text, lang)
+		const names = new Set([
+			...guessEmbeddedLanguages(text, lang),
+			// The guess leaves out "c++", "c#", "Python", and any name
+			// that follows a space.
+			...Array.from(text.matchAll(FENCED_LANG), (match) => match[1]!.toLowerCase()),
+		]);
+		await Promise.all([...names]
 			.filter((name) => Object.hasOwn(bundledLanguages, name))
 			.map(ensure_lang));
 	}
