@@ -27,12 +27,12 @@ struct view_ops;
 
 struct box_cell {
 	enum line_type type;
-	size_t length;
 	/* 0 for none, else a 1-based ephemeral syntax style ID resolved via
 	 * syntax_style_attr().  Kept separate from `type` so line-type lookups
 	 * never see style IDs; `type` still supplies background/selection
 	 * semantics for the cell. */
 	int syntax_style;
+	size_t length;
 };
 
 struct box {
