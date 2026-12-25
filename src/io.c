@@ -272,16 +272,14 @@ io_kill(struct io *io)
 	return io->pid == 0 || kill(io->pid, SIGKILL) != -1;
 }
 
+/* Wait for the program that `io` started to end, if that was not done yet,
+ * but keep the pipe.  Returns whether it succeeded. */
 bool
-io_done(struct io *io)
+io_wait(struct io *io)
 {
 	pid_t pid = io->pid;
 
-	if (io->pipe != -1)
-		close(io->pipe);
-	free(io->buf);
-	io_init(io);
-
+	io->pid = 0;
 	while (pid > 0) {
 		int status = 0;
 		pid_t waiting = waitpid(pid, &status, 0);
@@ -301,6 +299,20 @@ io_done(struct io *io)
 	}
 
 	return true;
+}
+
+bool
+io_done(struct io *io)
+{
+	pid_t pid = io->pid;
+
+	if (io->pipe != -1)
+		close(io->pipe);
+	free(io->buf);
+	io_init(io);
+	io->pid = pid;
+
+	return io_wait(io);
 }
 
 static int

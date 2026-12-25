@@ -88,6 +88,7 @@ typedef enum status_code (*io_read_fn)(char *, size_t, char *, size_t, void *dat
 bool io_open(struct io *io, const char *fmt, ...) PRINTF_LIKE(2, 3);
 bool io_from_string(struct io *io, const char *str);
 bool io_kill(struct io *io);
+bool io_wait(struct io *io);
 bool io_done(struct io *io);
 bool io_exec(struct io *io, enum io_type type, const char *dir, char * const env[], const char *argv[], int custom);
 bool io_run(struct io *io, enum io_type type, const char *dir, char * const env[], const char *argv[]);

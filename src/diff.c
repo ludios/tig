@@ -115,7 +115,7 @@ diff_done_highlight(struct view *view, struct diff_state *state, bool force_stop
 	io_kill(&state->view_io);
 	io_done(&state->view_io);
 
-	if (!force_stop && !io_done(view->pipe)) {
+	if (!force_stop && !io_wait(view->pipe)) {
 		report("Failed to run the %s program",
 		       state->syntax ? "diff-syntax-filter" : "diff-highlight");
 	}
