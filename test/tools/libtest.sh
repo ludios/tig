@@ -62,6 +62,12 @@ export TIG_TRACE=
 export TIGRC_SYSTEM=
 unset TIGRC_USER
 
+# Syntax filter env. contrib/tig-syntax.tigrc makes tig run a tig-syntax-filter
+# that is installed. By default, it would use the user's own daemon, or start
+# one for the user that has this test's HOME.
+export TIG_SYNTAX_SOCKET="$HOME/tig-syntax.sock"
+export TIG_SYNTAX_DAEMON=false
+
 # Ncurses env
 export ESCDELAY=200
 export LINES=30
