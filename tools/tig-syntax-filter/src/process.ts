@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
 import { getLogger } from "@logtape/logtape";
 import { parse_file_section, type diff_section, type file_info } from "./diff_parser.ts";
-import { ensure_lang, highlight_sides, frame_content, SLICE_MS } from "./highlight.ts";
+import { ensure_document_langs, highlight_sides, frame_content, SLICE_MS } from "./highlight.ts";
 import { detect_lang } from "./lang_map.ts";
 import { cat_blob, content_identity, read_worktree_file, has_textconv, repo_info } from "./git.ts";
 import { config } from "./config.ts";
@@ -160,7 +160,7 @@ async function load_side(cwd: string, path: string | null, oid: string | null,
 	const first_newline = text.indexOf("\n");
 	const first_line = first_newline === -1 ? text : text.slice(0, first_newline);
 	const lang = detect_lang(path, first_line);
-	if (lang === null || !(await ensure_lang(lang))) {
+	if (lang === null || !(await ensure_document_langs(lang, text))) {
 		return null;
 	}
 	return { identity, lang, bom, lines: text.split("\n") };

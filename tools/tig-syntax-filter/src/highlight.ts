@@ -9,7 +9,7 @@
  */
 
 import { setImmediate } from "node:timers/promises";
-import { createHighlighter, type BundledLanguage, type Highlighter } from "shiki";
+import { bundledLanguages, createHighlighter, guessEmbeddedLanguages, type BundledLanguage, type Highlighter } from "shiki";
 import { INITIAL, EncodedTokenMetadata, type StateStack } from "shiki/textmate";
 import { config } from "./config.ts";
 import { ByteLRU } from "./lru.ts";
@@ -182,6 +182,9 @@ export async function init_highlighter(): Promise<void> {
 const loaded_langs = new Set<string>();
 const failed_langs = new Set<string>();
 const loading_langs = new Map<string, Promise<boolean>>();
+/** The loaded languages whose grammar can embed languages that shiki does
+ * not load along with it, e.g. markdown. */
+const lazy_embedders = new Set<string>();
 
 /** Whether the grammar of `lang` (an id of shiki's bundled languages or
  * of vendored_langs) loaded, loading it on demand.
@@ -201,8 +204,13 @@ export async function ensure_lang(lang: string): Promise<boolean> {
 	}
 	const attempt = (async () => {
 		try {
-			await highlighter.loadLanguage(...(vendored_langs.get(lang) ?? [lang as BundledLanguage]));
+			const grammars = vendored_langs.get(lang) ??
+				(await bundledLanguages[lang as BundledLanguage]()).default;
+			await highlighter.loadLanguage(...grammars);
 			loaded_langs.add(lang);
+			if (grammars.some((grammar) => typeof grammar === "object" && (grammar.embeddedLangsLazy ?? []).length > 0)) {
+				lazy_embedders.add(lang);
+			}
 			return true;
 		} catch (err) {
 			logger.warn("no grammar for {lang}: {err}", () => ({ lang, err: String(err) }));
@@ -214,6 +222,26 @@ export async function ensure_lang(lang: string): Promise<boolean> {
 	})();
 	loading_langs.set(lang, attempt);
 	return attempt;
+}
+
+/**
+ * Load the grammars for `text`, a document in `lang`: that of `lang`, and
+ * those of the languages that the text seems to embed, such as in the
+ * fenced code blocks of Markdown.  Without the latter, a code block would
+ * get colors only if some other document had its language loaded.
+ *
+ * @returns  Whether the grammar of `lang` loaded, as for ensure_lang().
+ */
+export async function ensure_document_langs(lang: string, text: string): Promise<boolean> {
+	if (!(await ensure_lang(lang))) {
+		return false;
+	}
+	if (lazy_embedders.has(lang)) {
+		await Promise.all(guessEmbeddedLanguages(text, lang)
+			.filter((name) => Object.hasOwn(bundledLanguages, name))
+			.map(ensure_lang));
+	}
+	return true;
 }
 
 /** Numbers for the grammar objects that cache keys have named, held
