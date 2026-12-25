@@ -33,8 +33,6 @@
 
 DEFINE_ALLOCATOR(realloc_reflogs, char *, 32)
 
-static struct view_history main_view_history = { sizeof(unsigned long) };
-
 bool
 main_status_exists(struct view *view, enum line_type type)
 {
@@ -307,6 +305,11 @@ main_open(struct view *view, enum open_flags flags)
 
 	if (open_in_pager_mode(flags)) {
 		changes_triggers = WATCH_NONE;
+	}
+
+	/* This shows other commits than before. */
+	if (flags & OPEN_PREPARED) {
+		reset_view_history(&view->history);
 	}
 
 	{
@@ -587,6 +590,7 @@ main_request(struct view *view, enum request request, struct line *line)
 				  line->type == LINE_STAT_UNTRACKED))
 				? OPEN_SPLIT : OPEN_DEFAULT;
 	struct commit *commit = line->data;
+	struct position pos;
 
 	switch (request) {
 	case REQ_VIEW_DIFF:
@@ -628,15 +632,17 @@ main_request(struct view *view, enum request request, struct line *line)
 		break;
 
 	case REQ_PARENT:
-		if (push_view_history_state(&main_view_history, &view->pos, &view->pos.lineno)) {
-			goto_id(view, "%(commit)^", true, false);
-		} else {
+		pos = view->pos;
+		goto_id(view, "%(commit)^", true, false);
+		if (view->pos.lineno != pos.lineno &&
+		    !push_view_history_state(&view->history, &pos, NULL)) {
 			report("Failed to save current view state");
 		}
 		break;
 
 	case REQ_BACK:
-		if (pop_view_history_state(&main_view_history, &view->pos, NULL)) {
+		if (pop_view_history_state(&view->history, &pos, NULL)) {
+			goto_view_line(view, pos.offset, pos.lineno);
 			redraw_view(view);
 		} else {
 			report("Already at start of history");

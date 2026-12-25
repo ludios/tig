@@ -1,0 +1,64 @@
+#!/bin/sh
+#
+# Test that :back in a view like the main view only returns to lines that
+# :parent left in the same view.
+
+. libtest.sh
+. libgit.sh
+
+create_history_with_stash()
+{
+	git_commit -m one
+	git_commit -m two
+	git_commit -m three
+	git branch side
+	echo change > file
+	git add file
+	git stash -q
+}
+
+git_init
+in_work_dir create_history_with_stash
+three="$(in_work_dir git rev-parse master)"
+two="$(in_work_dir git rev-parse master~1)"
+
+steps "
+	:2
+	:exec @assert-var %(commit) == $two
+	:parent
+	:view-stash
+	:back
+	:exec @assert-var %(stash) == stash@{0}
+	:view-main
+	:back
+	:exec @assert-var %(commit) == $two
+	:back
+	:exec @assert-var %(commit) == $two
+"
+test_tig
+
+# The main view shows other commits after a reference was selected.
+steps "
+	:2
+	:parent
+	:view-refs
+	:/side
+	:enter
+	:back
+	:exec @assert-var %(commit) == $three
+"
+test_tig
+
+# A line that didn't have a parent to go to wasn't left.
+steps "
+	:2
+	:parent
+	:parent
+	:parent
+	:back
+	:exec @assert-var %(commit) == $two
+"
+test_tig
+
+assert_equals stderr < /dev/null
+assert_vars 6

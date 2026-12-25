@@ -110,6 +110,18 @@ struct view_column {
 	bool hidden;
 };
 
+struct view_state {
+	struct view_state *prev;	/* Entry below this in the stack */
+	struct position position;	/* View position to restore */
+	void *data;			/* View specific state */
+};
+
+struct view_history {
+	size_t state_alloc;
+	struct view_state *stack;
+	struct position position;
+};
+
 struct view {
 	const char *name;	/* View name */
 
@@ -177,6 +189,9 @@ struct view {
 	struct encoding *encoding;
 	bool unrefreshable;
 	struct watch watch;
+
+	/* Where REQ_PARENT left lines, in a view like the main view. */
+	struct view_history history;
 
 	/* Private data */
 	void *private;
@@ -288,18 +303,6 @@ void goto_id(struct view *view, const char *expression, bool from_start, bool sa
 /*
  * View history
  */
-
-struct view_state {
-	struct view_state *prev;	/* Entry below this in the stack */
-	struct position position;	/* View position to restore */
-	void *data;			/* View specific state */
-};
-
-struct view_history {
-	size_t state_alloc;
-	struct view_state *stack;
-	struct position position;
-};
 
 struct view_state *push_view_history_state(struct view_history *history, struct position *position, void *data);
 bool pop_view_history_state(struct view_history *history, struct position *position, void *data);
