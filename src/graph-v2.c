@@ -46,8 +46,10 @@ struct graph_symbol {
 	unsigned char code;		/* See graph_make_symbol(). */
 };
 
-/* What is known about a column when its glyph is chosen. */
+/* What is known about a column when its symbol is made. */
 struct graph_cell {
+	int color;
+
 	bool commit;
 	bool boundary;
 	bool initial;
@@ -79,7 +81,13 @@ struct graph_cell {
  * so that IDs can be compared by pointer. */
 struct graph_id {
 	int color;			/* The color of its lanes, or -1 when it has none. */
-	int pos;			/* Where graph_scan_ids() last saw it. */
+
+	/* Where graph_generate_symbols() last saw it, on its way ... */
+	int prev_left;			/* to the right through prev_row, or -1. */
+	int left;			/* to the right through row, or -1. */
+	int right;			/* back to the left through row, or W. */
+	int next_right;			/* back to the left through next_row, or W. */
+
 	char rev[];			/* The SHA1. */
 };
 
@@ -94,24 +102,6 @@ struct graph_row {
 	struct graph_column *columns;
 };
 
-/* What graph_generate_symbols() needs to know about the columns of
- * prev_row, row and next_row, gathered in O(W) per row by graph_scan_rows()
- * so that no symbol has to rescan a row.  Arrays are indexed by column;
- * "same id" compares interned pointers, and an empty (NULL) column has the
- * same id as another empty one. */
-struct graph_row_scan {
-	size_t capacity;		/* Columns the arrays have room for. */
-	int *row_left;			/* Nearest column of row to the left with the same id, or -1. */
-	int *row_right;			/* Nearest column of row to the right with the same id, or W. */
-	int *prev_left;			/* Nearest column of prev_row to the left with the same id, or -1. */
-	int *prev_last;			/* Last column of prev_row with the id of row's column, or -1. */
-	int *next_right;		/* Nearest column of next_row to the right with the same id, or W. */
-	bool *parent_down;		/* Whether the column holds one of the parents in next_row. */
-	int commit_first;		/* First column of row with the commit's id, or W. */
-	int commit_last;		/* Last column of row with the commit's id, or -1. */
-	int new_parent_last;		/* Last column that turns into a parent in next_row, or -1. */
-};
-
 struct graph_v2 {
 	struct graph api;
 	struct graph_row row;
@@ -124,15 +114,15 @@ struct graph_v2 {
 	struct graph_id *empty;		/* What the empty columns have in common: a color and a position. */
 	htab_t ids;			/* All struct graph_id by their revs. */
 	size_t colors[GRAPH_COLORS];	/* How many ids have each color. */
-	struct graph_row_scan scan;
+	struct graph_cell *cells;	/* Scratch space of graph_generate_symbols(). */
+	size_t cells_size;		/* How many columns it has room for. */
 	bool has_parents;
 	bool is_boundary;
 };
 
 DEFINE_ALLOCATOR(realloc_graph_columns, struct graph_column, 32)
 DEFINE_ALLOCATOR(realloc_graph_symbols, struct graph_symbol, 1)
-DEFINE_ALLOCATOR(realloc_graph_positions, int, 32)
-DEFINE_ALLOCATOR(realloc_graph_flags, bool, 32)
+DEFINE_ALLOCATOR(realloc_graph_cells, struct graph_cell, 32)
 
 static int
 graph_id_eq(const void *entry, const void *element)
@@ -171,7 +161,6 @@ graph_get_id(struct graph_v2 *graph, const char *rev)
 
 		if (id) {
 			id->color = -1;
-			id->pos = -1;
 			memcpy(id->rev, rev, size);
 		}
 		*slot = id;
@@ -214,18 +203,6 @@ graph_release_color(struct graph_v2 *graph, struct graph_id *id)
 }
 
 static void
-graph_row_scan_free(struct graph_row_scan *scan)
-{
-	free(scan->row_left);
-	free(scan->row_right);
-	free(scan->prev_left);
-	free(scan->prev_last);
-	free(scan->next_right);
-	free(scan->parent_down);
-	memset(scan, 0, sizeof(*scan));
-}
-
-static void
 graph_row_free(struct graph_row *row)
 {
 	free(row->columns);
@@ -243,7 +220,9 @@ done_graph_rendering(struct graph *graph_ref)
 	graph_row_free(&graph->row);
 	graph_row_free(&graph->next_row);
 	graph_row_free(&graph->parents);
-	graph_row_scan_free(&graph->scan);
+	free(graph->cells);
+	graph->cells = NULL;
+	graph->cells_size = 0;
 	if (graph->ids) {
 		htab_delete(graph->ids);
 	}
@@ -535,122 +514,6 @@ graph_column_id(struct graph_v2 *graph, const struct graph_column *column)
 	return graph_column_has_commit(column) ? column->id : graph->empty;
 }
 
-/* Say that the ids of `row` haven't been seen, i.e. are at `none`. */
-static void
-graph_forget_ids(struct graph_v2 *graph, const struct graph_row *row, int none)
-{
-	int pos;
-
-	for (pos = 0; pos < row->size; pos++) {
-		graph_column_id(graph, &row->columns[pos])->pos = none;
-	}
-}
-
-/* Set nearest[pos], for each column pos of `row`, to the nearest column
- * with the same id on the left (from_left) or else on the right; or to -1
- * or W when there is none.  Afterwards, each id of the row has its last
- * column in scan order as its `pos`. */
-static void
-graph_scan_ids(struct graph_v2 *graph, const struct graph_row *row, bool from_left, int *nearest)
-{
-	int size = row->size;
-	int step = from_left ? 1 : -1;
-	int pos;
-
-	graph_forget_ids(graph, row, from_left ? -1 : size);
-	for (pos = from_left ? 0 : size - 1; 0 <= pos && pos < size; pos += step) {
-		struct graph_id *id = graph_column_id(graph, &row->columns[pos]);
-
-		nearest[pos] = id->pos;
-		id->pos = pos;
-	}
-}
-
-/* Make room in the arrays of `scan` for rows of `columns` columns.  They
- * only ever grow. */
-static void
-graph_row_scan_reserve(struct graph_row_scan *scan, size_t columns)
-{
-	size_t more;
-
-	if (columns <= scan->capacity) {
-		return;
-	}
-
-	more = columns - scan->capacity;
-	realloc_graph_positions(&scan->row_left, scan->capacity, more);
-	realloc_graph_positions(&scan->row_right, scan->capacity, more);
-	realloc_graph_positions(&scan->prev_left, scan->capacity, more);
-	realloc_graph_positions(&scan->prev_last, scan->capacity, more);
-	realloc_graph_positions(&scan->next_right, scan->capacity, more);
-	realloc_graph_flags(&scan->parent_down, scan->capacity, more);
-	scan->capacity = columns;
-}
-
-/* Fill graph->scan for the current rows, and set the shift_left of row. */
-static void
-graph_scan_rows(struct graph_v2 *graph)
-{
-	struct graph_row_scan *scan = &graph->scan;
-	struct graph_row *prev_row = &graph->prev_row;
-	struct graph_row *row = &graph->row;
-	struct graph_row *next_row = &graph->next_row;
-	int size = row->size;
-	int pos;
-
-	graph_row_scan_reserve(scan, size);
-
-	/* After the scan of prev_row from the left, each of its ids is at its
-	 * last column, and those that only row has are still at -1. */
-	graph_forget_ids(graph, row, -1);
-	graph_scan_ids(graph, prev_row, true, scan->prev_left);
-	for (pos = 0; pos < size; pos++) {
-		scan->prev_last[pos] = graph_column_id(graph, &row->columns[pos])->pos;
-	}
-
-	graph_scan_ids(graph, row, true, scan->row_left);
-	graph_scan_ids(graph, next_row, false, scan->next_right);
-
-	/* row_left links each column to the previous one with its id; each
-	 * link read backwards gives the next one. */
-	for (pos = 0; pos < size; pos++) {
-		scan->row_right[pos] = size;
-	}
-	for (pos = 0; pos < size; pos++) {
-		if (scan->row_left[pos] >= 0) {
-			scan->row_right[scan->row_left[pos]] = pos;
-		}
-	}
-
-	/* A column shifts left when the nearest column on its left with its id
-	 * didn't continue down from prev_row. */
-	for (pos = 0; pos < size; pos++) {
-		int left = scan->row_left[pos];
-
-		row->columns[pos].shift_left = graph_column_has_commit(&row->columns[pos])
-					    && left >= 0 && !continued_down(prev_row, row, left);
-	}
-
-	scan->commit_first = size;
-	scan->commit_last = -1;
-	for (pos = 0; pos < size; pos++) {
-		if (row->columns[pos].id == graph->id) {
-			if (scan->commit_first == size) {
-				scan->commit_first = pos;
-			}
-			scan->commit_last = pos;
-		}
-	}
-
-	scan->new_parent_last = -1;
-	for (pos = 0; pos < size; pos++) {
-		scan->parent_down[pos] = commit_is_in_row(next_row->columns[pos].id, &graph->parents);
-		if (scan->parent_down[pos] && next_row->columns[pos].id != row->columns[pos].id) {
-			scan->new_parent_last = pos;
-		}
-	}
-}
-
 static bool
 graph_cell_forks(const struct graph_cell *cell)
 {
@@ -669,46 +532,28 @@ graph_cell_forks(const struct graph_cell *cell)
 static bool
 graph_cell_cross_merge(const struct graph_cell *cell)
 {
-	if (cell->empty)
-		return false;
-
-	if (!cell->continued_up && !cell->new_column && !cell->below_commit)
-		return false;
-
-	if (cell->shift_left && cell->continued_up_left)
-		return false;
-
-	if (cell->next_right)
-		return false;
-
-	if (cell->merge && cell->continued_up && cell->continued_right && cell->continued_left && cell->parent_down && !cell->next_right)
-		return true;
-
-	return false;
+	return cell->merge
+	    && cell->parent_down
+	    && cell->continued_up
+	    && cell->continued_left
+	    && cell->continued_right
+	    && !cell->empty
+	    && !cell->next_right
+	    && !(cell->shift_left && cell->continued_up_left);
 }
 
 static bool
 graph_cell_vertical_merge(const struct graph_cell *cell)
 {
-	if (cell->empty)
-		return false;
-
-	if (!cell->continued_up && !cell->new_column && !cell->below_commit)
-		return false;
-
-	if (cell->shift_left && cell->continued_up_left)
-		return false;
-
-	if (cell->next_right)
-		return false;
-
-	if (!cell->matches_commit)
-		return false;
-
-	if (cell->merge && cell->continued_up && cell->continued_left && cell->parent_down && !cell->continued_right)
-		return true;
-
-	return false;
+	return cell->merge
+	    && cell->parent_down
+	    && cell->continued_up
+	    && cell->continued_left
+	    && !cell->continued_right
+	    && cell->matches_commit
+	    && !cell->empty
+	    && !cell->next_right
+	    && !(cell->shift_left && cell->continued_up_left);
 }
 
 static bool
@@ -972,6 +817,11 @@ graph_symbol_color(const struct graph_symbol *symbol)
 	     : (symbol->code - GRAPH_BLANK) % GRAPH_COLORS;
 }
 
+/* Append the symbols of `row` to `canvas`, and set the shift_left of row's
+ * columns.  What a symbol looks like depends on which other columns have
+ * the same id: one walk through the rows to the right finds those on the
+ * left of each column, and one back to the left those on its right.
+ * Empty columns count as having the same id. */
 static void
 graph_generate_symbols(struct graph_v2 *graph, struct graph_canvas *canvas)
 {
@@ -979,60 +829,96 @@ graph_generate_symbols(struct graph_v2 *graph, struct graph_canvas *canvas)
 	struct graph_row *row = &graph->row;
 	struct graph_row *next_row = &graph->next_row;
 	struct graph_row *parents = &graph->parents;
-	struct graph_row_scan *scan = &graph->scan;
 	int commits = commits_in_row(parents);
-	int initial = commits < 1;
-	int merge = commits > 1;
 	int size = row->size;
 	int commit_pos = graph->position;
+	int commit_first = size;	/* First column of row with the commit's id. */
+	int commit_last = -1;		/* Last column of row with the commit's id. */
+	int new_parent_last = -1;	/* Last column that turns into a parent in next_row. */
 	int pos;
 
-	assert(prev_row->size == row->size);
-	assert(next_row->size == row->size);
+	assert(prev_row->size == size);
+	assert(next_row->size == size);
 	assert(0 <= commit_pos && commit_pos < size);
 
-	graph_scan_rows(graph);
+	if (graph->cells_size < size) {
+		if (!realloc_graph_cells(&graph->cells, graph->cells_size, size - graph->cells_size)) {
+			die("Failed to allocate graph cells");
+		}
+		graph->cells_size = size;
+	}
 	if (!realloc_graph_symbols(&canvas->symbols, canvas->size, size)) {
 		die("Failed to allocate graph symbols");
 	}
-	canvas->is_merge = merge;
+	canvas->is_merge = commits > 1;
+
+	for (pos = 0; pos < size; pos++) {
+		struct graph_id *id = graph_column_id(graph, &row->columns[pos]);
+
+		graph_column_id(graph, &prev_row->columns[pos])->prev_left = -1;
+		graph_column_id(graph, &next_row->columns[pos])->next_right = size;
+		id->prev_left = id->left = -1;
+		id->right = size;
+	}
 
 	for (pos = 0; pos < size; pos++) {
 		struct graph_column *column = &row->columns[pos];
 		const struct graph_column *prev = &prev_row->columns[pos];
 		const struct graph_column *next = &next_row->columns[pos];
-		const struct graph_column *lane = graph_column_has_commit(column) ? column : next;
-		struct graph_cell cell;
+		struct graph_id *id = graph_column_id(graph, column);
+		struct graph_id *prev_id = graph_column_id(graph, prev);
+		struct graph_cell *cell = &graph->cells[pos];
 
-		cell.commit            = (pos == commit_pos);
-		cell.boundary          = (pos == commit_pos && next->boundary);
-		cell.initial           = initial;
-		cell.merge             = merge;
+		cell->empty = !graph_column_has_commit(column);
+		cell->matches_commit = column->id == graph->id;
+		cell->continued_up = continued_down(prev_row, row, pos);
+		cell->continued_down = column->id == next->id;
+		cell->continued_left = !cell->empty && id->left >= (pos < commit_pos ? 0 : commit_pos);
+		cell->continued_up_left = graph_column_has_commit(prev) && prev_id->prev_left >= 0;
+		cell->parent_down = commit_is_in_row(next->id, parents);
+		cell->color = graph_get_color(graph, cell->empty ? graph_column_id(graph, next) : id);
 
-		cell.continued_down    = column->id == next->id;
-		cell.continued_up      = continued_down(prev_row, row, pos);
-		cell.continued_right   = scan->row_right[pos] < (pos < commit_pos ? commit_pos : size);
-		cell.continued_left    = graph_column_has_commit(column)
-					 && scan->row_left[pos] >= (pos < commit_pos ? 0 : commit_pos);
-		cell.continued_up_left = graph_column_has_commit(prev) && scan->prev_left[pos] >= 0;
+		/* The lane moves to the left when the nearest column of its
+		 * on the left didn't continue down from prev_row. */
+		column->shift_left = !cell->empty && id->left >= 0 && !graph->cells[id->left].continued_up;
 
-		cell.parent_down       = scan->parent_down[pos];
-		cell.parent_right      = (pos > commit_pos && pos < scan->new_parent_last);
+		if (cell->matches_commit) {
+			commit_first = MIN(commit_first, pos);
+			commit_last = pos;
+		}
+		if (cell->parent_down && !cell->continued_down) {
+			new_parent_last = pos;
+		}
+		prev_id->prev_left = id->left = pos;
+	}
 
-		cell.below_commit      = below_commit(pos, graph);
-		cell.flanked           = (pos < commit_pos ? scan->commit_first < pos : scan->commit_last > pos);
-		cell.next_right        = scan->next_right[pos] < size;
-		cell.matches_commit    = column->id == graph->id;
+	canvas->size += size;
+	for (pos = size - 1; pos >= 0; pos--) {
+		const struct graph_column *column = &row->columns[pos];
+		const struct graph_column *prev = &prev_row->columns[pos];
+		const struct graph_column *next = &next_row->columns[pos];
+		struct graph_id *id = graph_column_id(graph, column);
+		struct graph_id *next_id = graph_column_id(graph, next);
+		struct graph_cell *cell = &graph->cells[pos];
 
-		cell.shift_left        = column->shift_left;
-		cell.continue_shift    = (pos + 1 < size && column[1].shift_left);
-		cell.below_shift       = prev->shift_left;
+		cell->commit = pos == commit_pos;
+		cell->boundary = next->boundary;
+		cell->initial = commits < 1;
+		cell->merge = commits > 1;
 
-		cell.new_column        = !graph_column_has_commit(prev) || scan->prev_last[pos] < pos;
-		cell.empty             = !graph_column_has_commit(column);
+		cell->continued_right = id->right < (pos < commit_pos ? commit_pos : size);
+		cell->next_right = next_id->next_right < size;
+		cell->parent_right = pos > commit_pos && pos < new_parent_last;
+		cell->below_commit = below_commit(pos, graph);
+		cell->flanked = pos < commit_pos ? commit_first < pos : commit_last > pos;
 
-		canvas->symbols[canvas->size++] = graph_make_symbol(graph_cell_glyph(&cell),
-								    graph_get_color(graph, graph_column_id(graph, lane)));
+		cell->shift_left = column->shift_left;
+		cell->continue_shift = pos + 1 < size && column[1].shift_left;
+		cell->below_shift = prev->shift_left;
+		cell->new_column = !graph_column_has_commit(prev) || id->prev_left < pos;
+
+		canvas->symbols[canvas->size - size + pos] = graph_make_symbol(graph_cell_glyph(cell), cell->color);
+		id->right = next_id->next_right = pos;
 	}
 
 	graph_release_color(graph, graph->id);
