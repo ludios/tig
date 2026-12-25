@@ -9,11 +9,12 @@
  * of the diff raw from the spool: tig always gets output.
  *
  * One poll() loop drives the nonblocking socket in both directions.
- * While the daemon has the input for a frame or the end frame is due, it
- * must deliver one within FRAME_DEADLINE_MS; keepalives and partial reads
- * or writes don't re-arm the deadline.  So a wedged daemon can block tig
- * neither through a full socket buffer nor by trickling bytes.  A
- * deadline noticed well after it passed means the client itself was
+ * From when the daemon has the input for a frame, has to take input, or
+ * owes the end frame, it must deliver a frame within FRAME_DEADLINE_MS;
+ * keepalives and partial reads or writes don't extend the deadline.  So a
+ * wedged daemon can block tig neither through a full socket buffer nor by
+ * trickling bytes, and git can take as long as it likes between two files.
+ * A deadline noticed well after it passed means the client itself was
  * stopped, which earns one extension per frame.
  *
  * A missing daemon is spawned and waited for up to SPAWN_WAIT_MS, since a
@@ -615,20 +616,45 @@ drain_frames(struct buf *inbox, size_t *acked, size_t sent)
 }
 
 /*
- * Whether the daemon ought to complete a frame without getting more input
- * than is in `spool`, of which it has acknowledged the first `acked` bytes
- * and was sent the first `sent` bytes.  It may hold on to a file's section
- * until that ends, at the next "diff --git " line or at the end of the
- * input (which was reached if not `stdin_open`).
+ * Whether `spool` has the input for a frame after the first `acked` bytes,
+ * which the daemon has acknowledged.  The daemon holds on to a file's
+ * section until the line that starts the next one is complete, and passes
+ * on any other line as soon as that is complete (see src/diff_parser.ts).
+ *
+ * `searched` is how far earlier calls searched, so that a growing section
+ * isn't searched from its start each time.  It is for the caller to keep,
+ * and to set to `acked` when that changes.
  */
 static bool
-frame_is_due(const struct buf *spool, size_t acked, size_t sent, bool stdin_open)
+has_frame_input(const struct buf *spool, size_t acked, size_t *searched)
 {
 	static const char boundary[] = "\ndiff --git ";
+	const size_t boundary_len = strlen(boundary);
+	const unsigned char *start = spool->data + acked;
+	const unsigned char *from = spool->data + *searched;
+	const unsigned char *end = spool->data + spool->len;
+	const unsigned char *found;
 
-	return !stdin_open || sent < spool->len ||
-	       memmem(spool->data + acked, spool->len - acked,
-		      boundary, strlen(boundary)) != NULL;
+	if (start == end) {
+		return false;
+	}
+	if ((size_t) (end - start) < boundary_len - 1 ||
+	    memcmp(start, boundary + 1, boundary_len - 1) != 0) {
+		found = memchr(from, '\n', (size_t) (end - from));
+		*searched = (size_t) ((found != NULL ? found : end) - spool->data);
+		return found != NULL;
+	}
+
+	found = memmem(from, (size_t) (end - from), boundary, boundary_len);
+	if (found == NULL) {
+		/* The last bytes may be the start of a boundary. */
+		if ((size_t) (end - from) >= boundary_len) {
+			*searched = spool->len - (boundary_len - 1);
+		}
+		return false;
+	}
+	*searched = (size_t) (found - spool->data);
+	return memchr(found + 1, '\n', (size_t) (end - found) - 1) != NULL;
 }
 
 int
@@ -638,12 +664,13 @@ main(void)
 	struct buf inbox = { NULL, 0, 0 };
 	size_t acked = 0;		/* spool bytes emitted via daemon frames */
 	size_t sent = 0;		/* spool bytes written to the daemon */
+	size_t searched = 0;		/* see has_frame_input() */
 	bool stdin_open = true;
 	bool wr_shutdown = false;
 	char header[PATH_MAX + 32];
 	size_t header_len;
 	size_t header_sent = 0;
-	long long deadline = 0;		/* 0 = disarmed */
+	long long deadline = 0;		/* of the next frame; 0 = none is due */
 	bool stall_forgiven = false;	/* since the last completed frame */
 	const long long deadline_ms = env_ms("TIG_SYNTAX_DEADLINE_MS", FRAME_DEADLINE_MS, 100, 600000);
 	int daemon_fd;
@@ -682,6 +709,14 @@ main(void)
 		fds[nfds].fd = daemon_fd;
 		fds[nfds].events = POLLIN | (want_write ? POLLOUT : 0);
 		nfds++;
+
+		if (!stdin_open || want_write || has_frame_input(&spool, acked, &searched)) {
+			if (deadline == 0) {
+				deadline = now_ms() + deadline_ms;
+			}
+		} else {
+			deadline = 0;
+		}
 
 		if (deadline != 0) {
 			long long remain = deadline - now_ms();
@@ -729,16 +764,10 @@ main(void)
 					goto fallback;
 				}
 				if (state == 2) {
+					/* The next frame gets a deadline of its own. */
+					deadline = 0;
 					stall_forgiven = false;
-					/* Re-arm after an output frame, or
-					 * disarm while everything is
-					 * acknowledged and we only wait for
-					 * more stdin. */
-					if (acked == spool.len && stdin_open) {
-						deadline = 0;
-					} else {
-						deadline = now_ms() + deadline_ms;
-					}
+					searched = acked;
 				}
 			}
 		}
@@ -803,10 +832,6 @@ main(void)
 					shutdown(daemon_fd, SHUT_WR);
 					wr_shutdown = true;
 				}
-				/* Still owed acknowledgments and the end frame. */
-				if (deadline == 0) {
-					deadline = now_ms() + deadline_ms;
-				}
 			} else if (got > 0) {
 				if (!buf_append(&spool, chunk, (size_t) got)) {
 					/* The chunk is already consumed from
@@ -822,9 +847,6 @@ main(void)
 				if (spool.len > SPOOL_MAX) {
 					goto fallback;
 				}
-				if (deadline == 0) {
-					deadline = now_ms() + deadline_ms;
-				}
 			}
 		}
 
@@ -839,13 +861,7 @@ main(void)
 			deadline = now + deadline_ms;
 			stall_forgiven = true;
 		} else if (deadline != 0 && now >= deadline) {
-			if (frame_is_due(&spool, acked, sent, stdin_open)) {
-				/* The daemon failed to complete it in time. */
-				goto fallback;
-			}
-			/* git is what takes long, e.g. `git log -p -S...`:
-			 * disarm until there is more input. */
-			deadline = 0;
+			goto fallback;
 		}
 	}
 

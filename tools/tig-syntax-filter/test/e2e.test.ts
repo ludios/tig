@@ -507,26 +507,51 @@ describe("client deadline against a scripted daemon", () => {
 		}
 	}, 60000);
 
-	it("does not count time that the input takes against the daemon", async () => {
-		const daemon = await fake_daemon(join(work, "slow-input.sock"), complete_reply, 0);
+	it.each([
+		{ name: "longer than the deadline",       deadline_ms: 200,  pause_ms: 1000, reply_ms: 0 },
+		{ name: "nearly as long as the deadline", deadline_ms: 1000, pause_ms: 750,  reply_ms: 500 },
+	])("does not count a pause in the input that is $name", async ({ deadline_ms, pause_ms, reply_ms }) => {
+		const daemon = await fake_daemon(join(work, "slow-input.sock"), complete_reply, reply_ms);
 		try {
 			const child = spawn(client_bin, [], { cwd: repo, env: filter_env({
 				TIG_SYNTAX_SOCKET: join(work, "slow-input.sock"),
-				TIG_SYNTAX_DEADLINE_MS: "200",
+				TIG_SYNTAX_DEADLINE_MS: String(deadline_ms),
 			}) });
 			const chunks: Buffer[] = [];
 			child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
 			const closed = new Promise((resolve) => child.on("close", resolve));
-			// The daemon can't tell yet whether the section ends here.
-			child.stdin.write("diff --git a/x b/x\n");
-			await new Promise((resolve) => setTimeout(resolve, 1000));
-			child.stdin.end("diff --git a/y b/y\n");
+			// The daemon can't tell whether the section ends here until
+			// the last line is complete.
+			child.stdin.write("diff --git a/x b/x\ndiff --git a/");
+			await new Promise((resolve) => setTimeout(resolve, pause_ms));
+			child.stdin.end("y b/y\n");
 			await closed;
 			expect(Buffer.concat(chunks).toString()).toBe("<<diff --git a/x b/x\ndiff --git a/y b/y\n>>");
 		} finally {
 			daemon.close();
 		}
 	}, 60000);
+
+	it.each([
+		{ name: "a line outside of a diff",   input: "commit 1234\n" },
+		{ name: "the start of the next file", input: "diff --git a/x b/x\ndiff --git a/y b/y\n" },
+	])("falls back at the deadline after $name, with more input to come", async ({ input: sent }) => {
+		const daemon = await fake_daemon(join(work, "wedged-open.sock"), null, 0);
+		try {
+			const child = spawn(client_bin, [], { cwd: repo, env: filter_env({
+				TIG_SYNTAX_SOCKET: join(work, "wedged-open.sock"),
+				TIG_SYNTAX_DEADLINE_MS: "200",
+			}) });
+			child.stdin.write(sent);
+			const output = await new Promise<Buffer>((resolve) => child.stdout.once("data", resolve));
+			expect(output.toString()).toBe(sent);
+			const closed = new Promise((resolve) => child.on("close", resolve));
+			child.stdin.end();
+			await closed;
+		} finally {
+			daemon.close();
+		}
+	}, 10000);
 
 	it("still falls back at the deadline when the daemon never answers", async () => {
 		const daemon = await fake_daemon(join(work, "wedged.sock"), null, 0);
