@@ -12,13 +12,12 @@
  */
 
 #include "tig/tig.h"
+#include "tig/argv.h"
 #include "tig/io.h"
 #include "tig/options.h"
 #include "tig/apps.h"
 #include "tig/prefetch.h"
 
-#include <fcntl.h>
-#include <signal.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -31,34 +30,35 @@
 
 struct prefetch_job {
 	char id[SIZEOF_REV];
-	pid_t pgid;		/* Pipeline's process group; 0 = slot free. */
+	/* The processes of `git show <id> | <filter>`; 0 = not running. */
+	pid_t git;
+	pid_t filter;
 };
 
 static struct prefetch_job prefetch_jobs[PREFETCH_JOBS];
+static pid_t prefetch_warmup;	/* The filter started at startup; 0 = not running. */
 static char prefetch_pending[PREFETCH_JOBS][SIZEOF_REV];
 static size_t prefetch_pending_count;
 static long long prefetch_pending_since;
 
 static bool
-prefetch_jobs_active(void)
+prefetch_job_active(const struct prefetch_job *job)
 {
-	int i;
-
-	for (i = 0; i < PREFETCH_JOBS; i++)
-		if (prefetch_jobs[i].pgid > 0)
-			return true;
-	return false;
+	return job->git > 0 || job->filter > 0;
 }
 
-/* Exit handler: running pipelines must not outlive tig. */
-static void
-prefetch_shutdown(void)
+/* Whether there is any process left to reap. */
+static bool
+prefetch_active(void)
 {
 	int i;
 
-	for (i = 0; i < PREFETCH_JOBS; i++)
-		if (prefetch_jobs[i].pgid > 0)
-			kill(-prefetch_jobs[i].pgid, SIGKILL);
+	for (i = 0; i < PREFETCH_JOBS; i++) {
+		if (prefetch_job_active(&prefetch_jobs[i])) {
+			return true;
+		}
+	}
+	return prefetch_warmup > 0;
 }
 
 static long long
@@ -70,36 +70,62 @@ prefetch_now_ms(void)
 	return (long long) ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
-/* Collect any finished prefetch pipelines; never blocks.  A finished
- * job's id is retained as a memo so re-selecting the same commit does not
- * respawn a prefetch whose results the daemon already caches. */
+/* Reap the process `*pid`, if it runs, and set `*pid` to 0 once it is
+ * reaped.  With `kill_it`, kill the process and wait for its end; without,
+ * don't wait. */
+static void
+prefetch_reap_process(pid_t *pid, bool kill_it)
+{
+	pid_t reaped;
+
+	if (*pid <= 0) {
+		return;
+	}
+	if (kill_it) {
+		kill(*pid, SIGKILL);
+	}
+	do {
+		reaped = waitpid(*pid, NULL, kill_it ? 0 : WNOHANG);
+	} while (reaped < 0 && errno == EINTR);
+	if (reaped) {
+		*pid = 0;
+	}
+}
+
+/* Reap the processes that have finished; never blocks.  A finished job's id
+ * is retained as a memo so re-selecting the same commit does not respawn a
+ * prefetch whose results the daemon already caches. */
 static void
 prefetch_reap(void)
 {
 	int i;
 
 	for (i = 0; i < PREFETCH_JOBS; i++) {
-		struct prefetch_job *job = &prefetch_jobs[i];
-
-		if (job->pgid > 0 && waitpid(job->pgid, NULL, WNOHANG) == job->pgid)
-			job->pgid = 0;
+		prefetch_reap_process(&prefetch_jobs[i].git, false);
+		prefetch_reap_process(&prefetch_jobs[i].filter, false);
 	}
+	prefetch_reap_process(&prefetch_warmup, false);
 }
 
-/* Empty a slot, first killing its pipeline's process group and reaping
- * the leader if one is running.  The daemon cancels work for a client
- * killed mid-request. */
+/* Empty a slot, first killing its pipeline if one is running.  The daemon
+ * cancels work for a client killed mid-request. */
 static void
 prefetch_clear(struct prefetch_job *job)
 {
-	if (job->pgid > 0) {
-		kill(-job->pgid, SIGKILL);
-		while (waitpid(job->pgid, NULL, 0) < 0 && errno == EINTR) {
-			/* Interrupted: wait again. */
-		}
-		job->pgid = 0;
-	}
+	prefetch_reap_process(&job->filter, true);
+	prefetch_reap_process(&job->git, true);
 	job->id[0] = 0;
+}
+
+/* Exit handler: running pipelines must not outlive tig. */
+static void
+prefetch_shutdown(void)
+{
+	int i;
+
+	for (i = 0; i < PREFETCH_JOBS; i++) {
+		prefetch_clear(&prefetch_jobs[i]);
+	}
 }
 
 static bool
@@ -113,118 +139,66 @@ prefetch_id_in(const char *id, const char *ids[], size_t ids_len)
 	return false;
 }
 
-/* Spawn `git show <id> | <filter> > /dev/null` as one process group led by
- * the filter process, so the pair can be killed together. */
-static pid_t
-prefetch_spawn(const char *id, struct app_external *app)
+/* Start `git show <id> | <filter> > /dev/null` in `job`, an empty slot.
+ * Returns false, with the slot still empty, when that fails. */
+static bool
+prefetch_start(struct prefetch_job *job, const char *id, struct app_external *app)
 {
-	const char *candidates[] = {
+	/* The options of the diff view that change the hunks, diff-options
+	 * included, so that the prefetch warms what the diff view will
+	 * request. */
+	const char *show_argv[] = {
 		"git", "show", encoding_arg, "--pretty=fuller", "--root",
 			"--patch-with-stat", show_notes_arg(),
 			diff_context_arg(), ignore_space_arg(), "--no-color",
 			NULL
 	};
-	const char *show_argv[32];
-	size_t argc = 0;
-	int pipefds[2];
-	pid_t pid;
-	size_t arg;
+	const char **argv = NULL;
+	struct io git, filter;
 
-	/* Use the diff view's hunk-affecting options, diff-options included,
-	 * so the prefetch warms what the diff view will request.  Skip the ""
-	 * option helpers return when disabled, which exec would pass to git. */
-	for (arg = 0; candidates[arg]; arg++)
-		if (*candidates[arg])
-			show_argv[argc++] = candidates[arg];
-	for (arg = 0; opt_diff_options && opt_diff_options[arg] &&
-		      argc < ARRAY_SIZE(show_argv) - 2; arg++)
-		show_argv[argc++] = opt_diff_options[arg];
-	show_argv[argc++] = id;
-	show_argv[argc] = NULL;
-
-	if (pipe(pipefds) < 0)
-		return -1;
-
-	pid = fork();
-	if (pid < 0) {
-		close(pipefds[0]);
-		close(pipefds[1]);
-		return -1;
+	assert(!prefetch_job_active(job));
+	/* This leaves out each "" that an option helper returns when its
+	 * option is off, which git would take for a revision. */
+	argv_append_array(&argv, show_argv);
+	if (opt_diff_options) {
+		argv_append_array(&argv, opt_diff_options);
 	}
-	if (pid > 0) {
-		/* Parent: mirror the child's setpgid to close the race. */
-		setpgid(pid, pid);
-		close(pipefds[0]);
-		close(pipefds[1]);
-		return pid;
-	}
+	argv_append(&argv, id);
 
-	/* Filter process, its own group's leader. */
-	setpgid(0, 0);
-	signal(SIGPIPE, SIG_DFL);
-	{
-		int devnull = open("/dev/null", O_RDWR);
-		pid_t git_pid = fork();
-
-		if (git_pid == 0) {
-			/* git show, writing into the pipe. */
-			if (dup2(pipefds[1], STDOUT_FILENO) < 0)
-				_exit(127);
-			if (devnull >= 0)
-				dup2(devnull, STDERR_FILENO);
-			close(pipefds[0]);
-			close(pipefds[1]);
-			execvp(show_argv[0], (char *const *) show_argv);
-			_exit(127);
+	if (io_exec(&git, IO_RD, NULL, NULL, argv, 0)) {
+		job->git = git.pid;
+		if (io_exec(&filter, IO_BG, NULL, app->env, app->argv, git.pipe)) {
+			job->filter = filter.pid;
+			string_copy_rev(job->id, id);
 		}
-		if (git_pid < 0 || dup2(pipefds[0], STDIN_FILENO) < 0 ||
-		    devnull < 0 || dup2(devnull, STDOUT_FILENO) < 0)
-			_exit(127);
-		dup2(devnull, STDERR_FILENO);
-		close(pipefds[0]);
-		close(pipefds[1]);
-		execvp(app->argv[0], (char *const *) app->argv);
-		_exit(127);
+		/* Only the filter reads from git. */
+		close(git.pipe);
 	}
+	argv_free(argv);
+	free(argv);
+
+	if (!job->filter) {
+		prefetch_clear(job);
+		return false;
+	}
+	return true;
 }
 
 /* Run the filter once with empty, discarded input: it spawns the daemon
- * (if needed) and exits.  Detached via double fork so no reaping is owed. */
+ * (if needed) and exits. */
 void
 prefetch_warmup_filter(void)
 {
 	struct app_external *app;
-	pid_t pid;
+	struct io io;
 
-	if (opt_word_diff || !opt_diff_syntax_filter || !*opt_diff_syntax_filter)
+	if (opt_word_diff || !opt_diff_syntax_filter || !*opt_diff_syntax_filter) {
 		return;
+	}
 	app = app_syntax_filter_load(opt_diff_syntax_filter);
-	if (!*app->argv)
-		return;
-
-	pid = fork();
-	if (pid != 0) {
-		if (pid > 0)
-			while (waitpid(pid, NULL, 0) < 0 && errno == EINTR)
-				;
-		return;
+	if (*app->argv && io_exec(&io, IO_BG, NULL, app->env, app->argv, -1)) {
+		prefetch_warmup = io.pid;
 	}
-	if (fork() != 0)
-		_exit(0);
-	setsid();
-	{
-		int devnull = open("/dev/null", O_RDWR);
-
-		if (devnull >= 0) {
-			dup2(devnull, STDIN_FILENO);
-			dup2(devnull, STDOUT_FILENO);
-			dup2(devnull, STDERR_FILENO);
-			if (devnull > STDERR_FILENO)
-				close(devnull);
-		}
-	}
-	execvp(app->argv[0], (char *const *) app->argv);
-	_exit(127);
 }
 
 void
@@ -279,7 +253,7 @@ prefetch_adjust_delay(int delay)
 	if (prefetch_pending_count == 0) {
 		/* Poll occasionally while pipelines run so they get reaped
 		 * even if the user stays idle. */
-		if (prefetch_jobs_active() && (delay < 0 || delay > 1000))
+		if (prefetch_active() && (delay < 0 || delay > 1000))
 			return 1000;
 		return delay;
 	}
@@ -315,27 +289,27 @@ prefetch_idle(void)
 
 		/* Prefer empty slots: a completed job's memo keeps its commit
 		 * from being prefetched again. */
-		for (job = 0; job < PREFETCH_JOBS && !slot; job++)
-			if (prefetch_jobs[job].pgid == 0 && !prefetch_jobs[job].id[0])
+		for (job = 0; job < PREFETCH_JOBS && !slot; job++) {
+			if (!prefetch_job_active(&prefetch_jobs[job]) && !prefetch_jobs[job].id[0]) {
 				slot = &prefetch_jobs[job];
-		for (job = 0; job < PREFETCH_JOBS && !slot; job++)
-			if (prefetch_jobs[job].pgid == 0)
+			}
+		}
+		for (job = 0; job < PREFETCH_JOBS && !slot; job++) {
+			if (!prefetch_job_active(&prefetch_jobs[job])) {
 				slot = &prefetch_jobs[job];
+			}
+		}
 		if (!slot) {
 			/* All slots busy with still-wanted commits. */
 			break;
 		}
-		slot->pgid = prefetch_spawn(prefetch_pending[i], app);
-		if (slot->pgid > 0) {
+		if (prefetch_start(slot, prefetch_pending[i], app)) {
 			static bool at_exit_registered;
 
-			string_copy_rev(slot->id, prefetch_pending[i]);
 			if (!at_exit_registered) {
 				at_exit_registered = true;
 				atexit(prefetch_shutdown);
 			}
-		} else {
-			slot->pgid = 0;
 		}
 	}
 	prefetch_pending_count = 0;

@@ -58,7 +58,8 @@ enum io_flags {
 };
 
 enum io_type {
-	IO_BG,			/* Execute command in the background. */
+	IO_BG,			/* Execute command in the background, reading from an
+				 * open file descriptor or (-1) from /dev/null. */
 	IO_FG,			/* Execute command with same std{in,out,err}. */
 	IO_RD,			/* Read only fork+exec IO. */
 	IO_RP,			/* Read only fork+exec IO with input pipe. */

@@ -429,7 +429,7 @@ io_exec(struct io *io, enum io_type type, const char *dir, char * const env[], c
 		if (type != IO_FG) {
 			int devnull = open("/dev/null", O_RDWR);
 			int readfd  = type == IO_WR ? pipefds[0]
-				    : type == IO_RP ? custom
+				    : type == IO_RP || (type == IO_BG && custom != -1) ? custom
 				    : devnull;
 			int writefd = (type == IO_RD || type == IO_RP || type == IO_AP)
 				    ? pipefds[1] : devnull;
