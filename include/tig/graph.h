@@ -23,8 +23,9 @@ struct graph;
 struct graph_symbol;
 
 struct graph_canvas {
-	size_t size;			/* The width of the graph array. */
 	struct graph_symbol *symbols;	/* Symbols for this row. */
+	unsigned int size;		/* The width of the graph array. */
+	bool is_merge;			/* Whether the commit has several parents. */
 };
 
 typedef bool (*graph_symbol_iterator_fn)(void *, const struct graph *graph, const struct graph_symbol *, int color_id, bool);
@@ -39,7 +40,6 @@ struct graph {
 			   const char *id, const char *parents, bool is_boundary);
 	bool (*add_parent)(struct graph *graph, const char *parent);
 	bool (*render_parents)(struct graph *graph, struct graph_canvas *canvas);
-	bool (*is_merge)(struct graph_canvas *canvas);
 
 	void (*foreach_symbol)(const struct graph *graph, const struct graph_canvas *canvas, graph_symbol_iterator_fn fn, void *data);
 

@@ -775,6 +775,7 @@ graph_generate_symbols(struct graph_v2 *graph, struct graph_canvas *canvas)
 
 	graph_scan_rows(graph);
 	realloc_graph_symbols(&canvas->symbols, canvas->size, size);
+	canvas->is_merge = merge;
 
 	for (pos = 0; pos < size; pos++) {
 		struct graph_column *column = &row->columns[pos];
@@ -845,12 +846,6 @@ graph_render_parents(struct graph *graph_ref, struct graph_canvas *canvas)
 		return false;
 
 	return true;
-}
-
-static bool
-graph_is_merge(struct graph_canvas *canvas)
-{
-	return !!canvas->symbols->merge;
 }
 
 static bool
@@ -1327,7 +1322,6 @@ init_graph_v2(void)
 		api->add_commit = graph_add_commit;
 		api->add_parent = graph_add_parent;
 		api->render_parents = graph_render_parents;
-		api->is_merge = graph_is_merge;
 		api->foreach_symbol = graph_foreach_symbol;
 		api->symbol_to_ascii = graph_symbol_to_ascii;
 		api->symbol_to_utf8 = graph_symbol_to_utf8;

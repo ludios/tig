@@ -1,0 +1,66 @@
+#!/bin/sh
+
+. libtest.sh
+. libgit.sh
+
+# A merge on the side branch, so that the graph has it in the second lane.
+create_nested_merge_history()
+{
+	git_commit -m base
+	git checkout -q -b side
+	git_commit -m side-1
+	git checkout -q -b topic
+	git_commit -m topic
+	git checkout -q side
+	git_commit -m side-2
+	git merge -q --no-ff --no-commit topic
+	git_commit -m 'Merge topic into side'
+	git checkout -q master
+	git_commit -m main
+	git merge -q --no-ff --no-commit side
+	git_commit -m 'Merge side into master'
+}
+
+git_init
+in_work_dir create_nested_merge_history
+
+for graph in v1 v2; do
+	test_case "find-nested-merge-$graph" \
+		--tigrc="
+			set main-view = commit-title:yes,graph=$graph,refs=no
+			set line-graphics = ascii
+		" \
+		--script=':move-next-merge' <<EOF
+M-. Merge side into master
+| M-. Merge topic into side
+| | * topic
+| * | side-2
+| *-' side-1
+* | main
+I-' base
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+[main] 4c546da8f13ec7d3ddeca5f5d4a9396fdb6c992e - commit 2 of 7             100%
+EOF
+done
+
+run_test_cases
