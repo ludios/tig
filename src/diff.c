@@ -773,11 +773,14 @@ diff_save_line(struct view *view, struct diff_state *state, enum open_flags flag
 void
 diff_restore_line(struct view *view, struct diff_state *state)
 {
-	struct line *line = &view->line[view->lines - 1];
+	struct line *line;
 
-	if (!state->file)
+	if (!state->file || !view->lines) {
+		state->file = NULL;
 		return;
+	}
 
+	line = &view->line[view->lines - 1];
 	while ((line = find_prev_line_by_type(view, line, LINE_DIFF_HEADER))) {
 		const char *file = diff_get_pathname(view, line, false);
 

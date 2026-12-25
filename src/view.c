@@ -1073,7 +1073,9 @@ void
 resort_view(struct view *view, bool renumber)
 {
 	sorting_view = view;
-	qsort(view->line, view->lines, sizeof(*view->line), sort_view_compare);
+	if (view->lines > 1) {
+		qsort(view->line, view->lines, sizeof(*view->line), sort_view_compare);
+	}
 
 	if (renumber) {
 		size_t i, lineno;
