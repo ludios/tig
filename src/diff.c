@@ -98,13 +98,26 @@ diff_init_highlight(struct view *view, struct diff_state *state)
 	return SUCCESS;
 }
 
+/*
+ * Finish the command whose output diff_init_highlight() sent through a
+ * program, once that program's output has ended.  Returns false when the
+ * command failed or the program ended before it read everything, and then
+ * tells the user, except with `force_stop`: tig stopped the loading itself.
+ */
 bool
-diff_done_highlight(struct diff_state *state)
+diff_done_highlight(struct diff_state *state, bool force_stop)
 {
 	if (!state->highlight)
 		return true;
 	io_kill(&state->view_io);
-	return io_done(&state->view_io);
+	if (io_done(&state->view_io))
+		return true;
+	if (!force_stop) {
+		report("Failed to run the %s program: %s",
+		       state->syntax ? "diff-syntax-filter" : "diff-highlight",
+		       state->syntax ? opt_diff_syntax_filter : opt_diff_highlight);
+	}
+	return false;
 }
 
 struct diff_stat_context {
@@ -821,11 +834,8 @@ diff_read(struct view *view, struct buffer *buf, bool force_stop)
 		return diff_read_describe(view, buf, state);
 
 	if (!buf) {
-		if (!diff_done_highlight(state)) {
-			if (!force_stop)
-				report("Failed to run the diff-highlight program: %s", opt_diff_highlight);
+		if (!diff_done_highlight(state, force_stop))
 			return false;
-		}
 
 		/* Fall back to retry if no diff will be shown. */
 		if (view->lines == 0 && opt_file_args) {

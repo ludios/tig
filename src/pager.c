@@ -122,11 +122,8 @@ pager_read(struct view *view, struct buffer *buf, bool force_stop)
 	pager_autoscroll(view);
 
 	if (!buf) {
-		if (!diff_done_highlight(view->private)) {
-			if (!force_stop)
-				report("Failed to run the diff-highlight program: %s", opt_diff_highlight);
+		if (!diff_done_highlight(view->private, force_stop))
 			return false;
-		}
 
 		/* Commands entered as :! are run in this view instead of through
 		 * open_external_viewer(), so notify repository watchers here. */
