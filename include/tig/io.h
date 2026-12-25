@@ -55,11 +55,15 @@ bool path_search(char *dst, size_t dstlen, const char *query, const char *colon_
 enum io_flags {
 	IO_RD_FORWARD_STDIN = 1 << 0,	/* Forward stdin from parent process to child. */
 	IO_RD_WITH_STDERR   = 1 << 1,	/* Redirect stderr to stdin. */
+	IO_RD_OWN_GROUP     = 1 << 2,	/* Run in a process group of its own, like IO_BP. */
 };
 
 enum io_type {
-	IO_BG,			/* Execute command in the background, reading from an
-				 * open file descriptor or (-1) from /dev/null. */
+	IO_BG,			/* Execute command in the background. */
+	IO_BP,			/* Execute command in the background with input pipe
+				 * (or -1), in a process group of its own: signals from
+				 * the terminal don't reach it, and killing the group
+				 * also kills what the command has started. */
 	IO_FG,			/* Execute command with same std{in,out,err}. */
 	IO_RD,			/* Read only fork+exec IO. */
 	IO_RP,			/* Read only fork+exec IO with input pipe. */

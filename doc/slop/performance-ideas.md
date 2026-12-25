@@ -790,8 +790,8 @@ runs/line (E5's quadratic path is real, though bounded at current caps).
   its poll timeout so the debounce can fire; rapid j/k only restarts the
   clock, and script mode never triggers it, keeping the test harness
   deterministic), each candidate is spawned as a
-  `git show … | tig-syntax-filter > /dev/null` pipeline in its own
-  process group.  A moved selection SIGKILLs no-longer-wanted pipelines
+  `git show … | tig-syntax-filter > /dev/null` pipeline, with both programs
+  in process groups of their own.  A moved selection SIGKILLs no-longer-wanted pipelines
   (the daemon's keepalive probe then cancels the abandoned tokenization
   — the A2/A5 machinery composing), and completed prefetches are
   memoized per slot so re-selects don't respawn them.  Measured (pty

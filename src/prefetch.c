@@ -30,7 +30,8 @@
 
 struct prefetch_job {
 	char id[SIZEOF_REV];
-	/* The processes of `git show <id> | <filter>`; 0 = not running. */
+	/* The processes of `git show <id> | <filter>`, each the leader of a
+	 * process group; 0 = not running, and reaped. */
 	pid_t git;
 	pid_t filter;
 };
@@ -70,24 +71,11 @@ prefetch_now_ms(void)
 	return (long long) ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
-/* Reap the process `*pid`, if it runs, and set `*pid` to 0 once it is
- * reaped.  With `kill_it`, kill the process and wait for its end; without,
- * don't wait. */
+/* Reap the process `*pid` and set `*pid` to 0, unless it is still running. */
 static void
-prefetch_reap_process(pid_t *pid, bool kill_it)
+prefetch_reap_process(pid_t *pid)
 {
-	pid_t reaped;
-
-	if (*pid <= 0) {
-		return;
-	}
-	if (kill_it) {
-		kill(*pid, SIGKILL);
-	}
-	do {
-		reaped = waitpid(*pid, NULL, kill_it ? 0 : WNOHANG);
-	} while (reaped < 0 && errno == EINTR);
-	if (reaped) {
+	if (*pid > 0 && waitpid(*pid, NULL, WNOHANG) != 0) {
 		*pid = 0;
 	}
 }
@@ -101,19 +89,25 @@ prefetch_reap(void)
 	int i;
 
 	for (i = 0; i < PREFETCH_JOBS; i++) {
-		prefetch_reap_process(&prefetch_jobs[i].git, false);
-		prefetch_reap_process(&prefetch_jobs[i].filter, false);
+		prefetch_reap_process(&prefetch_jobs[i].git);
+		prefetch_reap_process(&prefetch_jobs[i].filter);
 	}
-	prefetch_reap_process(&prefetch_warmup, false);
+	prefetch_reap_process(&prefetch_warmup);
 }
 
-/* Empty a slot, first killing its pipeline if one is running.  The daemon
- * cancels work for a client killed mid-request. */
+/* Forget a job, and kill its pipeline if that is still running.  The daemon
+ * cancels work for a client killed mid-request.  This doesn't wait for the
+ * processes to end, so the slot is free again after a later
+ * prefetch_reap(). */
 static void
 prefetch_clear(struct prefetch_job *job)
 {
-	prefetch_reap_process(&job->filter, true);
-	prefetch_reap_process(&job->git, true);
+	if (job->filter > 0) {
+		kill(-job->filter, SIGKILL);
+	}
+	if (job->git > 0) {
+		kill(-job->git, SIGKILL);
+	}
 	job->id[0] = 0;
 }
 
@@ -140,7 +134,7 @@ prefetch_id_in(const char *id, const char *ids[], size_t ids_len)
 }
 
 /* Start `git show <id> | <filter> > /dev/null` in `job`, an empty slot.
- * Returns false, with the slot still empty, when that fails. */
+ * Returns whether that worked. */
 static bool
 prefetch_start(struct prefetch_job *job, const char *id, struct app_external *app)
 {
@@ -150,24 +144,26 @@ prefetch_start(struct prefetch_job *job, const char *id, struct app_external *ap
 	const char *show_argv[] = {
 		"git", "show", encoding_arg, "--pretty=fuller", "--root",
 			"--patch-with-stat", show_notes_arg(),
-			diff_context_arg(), ignore_space_arg(), "--no-color",
-			NULL
+			diff_context_arg(), ignore_space_arg(), NULL
 	};
 	const char **argv = NULL;
 	struct io git, filter;
 
 	assert(!prefetch_job_active(job));
+	job->id[0] = 0;
+
 	/* This leaves out each "" that an option helper returns when its
 	 * option is off, which git would take for a revision. */
 	argv_append_array(&argv, show_argv);
 	if (opt_diff_options) {
 		argv_append_array(&argv, opt_diff_options);
 	}
+	argv_append(&argv, "--no-color");
 	argv_append(&argv, id);
 
-	if (io_exec(&git, IO_RD, NULL, NULL, argv, 0)) {
+	if (io_exec(&git, IO_RD, NULL, NULL, argv, IO_RD_OWN_GROUP)) {
 		job->git = git.pid;
-		if (io_exec(&filter, IO_BG, NULL, app->env, app->argv, git.pipe)) {
+		if (io_exec(&filter, IO_BP, NULL, app->env, app->argv, git.pipe)) {
 			job->filter = filter.pid;
 			string_copy_rev(job->id, id);
 		}
@@ -196,7 +192,7 @@ prefetch_warmup_filter(void)
 		return;
 	}
 	app = app_syntax_filter_load(opt_diff_syntax_filter);
-	if (*app->argv && io_exec(&io, IO_BG, NULL, app->env, app->argv, -1)) {
+	if (*app->argv && io_exec(&io, IO_BP, NULL, app->env, app->argv, -1)) {
 		prefetch_warmup = io.pid;
 	}
 }
@@ -253,8 +249,9 @@ prefetch_adjust_delay(int delay)
 	if (prefetch_pending_count == 0) {
 		/* Poll occasionally while pipelines run so they get reaped
 		 * even if the user stays idle. */
-		if (prefetch_active() && (delay < 0 || delay > 1000))
+		if (prefetch_active() && (delay < 0 || delay > 1000)) {
 			return 1000;
+		}
 		return delay;
 	}
 	remaining = PREFETCH_DEBOUNCE_MS - (prefetch_now_ms() - prefetch_pending_since);
@@ -300,7 +297,9 @@ prefetch_idle(void)
 			}
 		}
 		if (!slot) {
-			/* All slots busy with still-wanted commits. */
+			/* All slots are busy, with commits that are still
+			 * wanted or with killed processes that take long
+			 * to end. */
 			break;
 		}
 		if (prefetch_start(slot, prefetch_pending[i], app)) {

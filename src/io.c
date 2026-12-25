@@ -392,6 +392,7 @@ io_exec(struct io *io, enum io_type type, const char *dir, char * const env[], c
 	int pipefds[2] = { -1, -1 };
 	bool read_from_stdin = type == IO_RD && (custom & IO_RD_FORWARD_STDIN);
 	bool read_with_stderr = type == IO_RD && (custom & IO_RD_WITH_STDERR);
+	bool own_group = type == IO_BP || (type == IO_RD && (custom & IO_RD_OWN_GROUP));
 	sigset_t all_signals, old_mask;
 
 	io_init(io);
@@ -426,10 +427,14 @@ io_exec(struct io *io, enum io_type type, const char *dir, char * const env[], c
 		}
 
 	} else {
+		if (own_group)
+			setpgid(0, 0);
+
 		if (type != IO_FG) {
+			bool input_pipe = type == IO_RP || (type == IO_BP && custom != -1);
 			int devnull = open("/dev/null", O_RDWR);
 			int readfd  = type == IO_WR ? pipefds[0]
-				    : type == IO_RP || (type == IO_BG && custom != -1) ? custom
+				    : input_pipe ? custom
 				    : devnull;
 			int writefd = (type == IO_RD || type == IO_RP || type == IO_AP)
 				    ? pipefds[1] : devnull;
@@ -446,6 +451,10 @@ io_exec(struct io *io, enum io_type type, const char *dir, char * const env[], c
 			else
 				dup2(errorfd, STDERR_FILENO);
 
+			/* With another descriptor for its input, the command
+			 * would keep whoever writes there from a SIGPIPE. */
+			if (input_pipe && custom > STDERR_FILENO)
+				close(custom);
 			if (devnull != errorfd)
 				close(errorfd);
 			close(devnull);
