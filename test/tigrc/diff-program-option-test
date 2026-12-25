@@ -1,0 +1,38 @@
+#!/bin/sh
+#
+# The options that name a program to send diffs through also take booleans.
+
+. libtest.sh
+
+steps '
+	:set diff-highlight = yes
+	:set diff-syntax-filter = yes
+	:save-options yes
+	:set diff-highlight = no
+	:set diff-syntax-filter = no
+	:save-options no
+	:set diff-highlight = /bin/other-highlight
+	:set diff-syntax-filter = /bin/other-filter
+	:save-options path
+'
+
+test_tig status
+
+for name in yes no path; do
+	grep -E '^set diff-(highlight|syntax-filter) ' "$name" | tr -s ' \t' ' ' > "$name.programs"
+done
+
+assert_equals yes.programs <<EOF
+set diff-highlight = "diff-highlight"
+set diff-syntax-filter = "tig-syntax-filter"
+EOF
+
+assert_equals no.programs <<EOF
+set diff-highlight = ""
+set diff-syntax-filter = ""
+EOF
+
+assert_equals path.programs <<EOF
+set diff-highlight = "/bin/other-highlight"
+set diff-syntax-filter = "/bin/other-filter"
+EOF

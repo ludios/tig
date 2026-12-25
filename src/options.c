@@ -763,15 +763,14 @@ parse_option(struct option_info *option, const char *prefix, const char *arg)
 		const char **value = option->value;
 		char *alloc = NULL;
 
-		if (option->value == &opt_diff_highlight) {
+		if (option->value == &opt_diff_highlight ||
+		    option->value == &opt_diff_syntax_filter) {
 			bool enabled = false;
 
 			if (parse_bool(&enabled, arg) == SUCCESS) {
-				if (!enabled) {
-					*value = NULL;
-					return SUCCESS;
-				}
-				arg = "diff-highlight";
+				arg = !enabled ? ""
+				    : option->value == &opt_diff_highlight ? "diff-highlight"
+				    : "tig-syntax-filter";
 			}
 		}
 
