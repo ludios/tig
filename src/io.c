@@ -361,12 +361,38 @@ io_trace(const char *fmt, ...)
 	return retval != -1;
 }
 
+/* Give the child the signal handling that a program expects to start with,
+ * and the signal mask `mask`.  exec would also reset the signals that have a
+ * handler, but until then, the child of a vfork() runs in tig's memory,
+ * where it must not run tig's or ncurses' handlers. */
+static void
+io_reset_signals(const sigset_t *mask)
+{
+	int sig;
+
+	for (sig = 1; sig < NSIG; sig++) {
+		struct sigaction action;
+
+		if (!sigaction(sig, NULL, &action) &&
+		    action.sa_handler != SIG_DFL && action.sa_handler != SIG_IGN) {
+			signal(sig, SIG_DFL);
+		}
+	}
+
+	/* tig ignores these at times, which a program would inherit. */
+	signal(SIGHUP, SIG_DFL);
+	signal(SIGINT, SIG_DFL);
+	signal(SIGPIPE, SIG_DFL);
+	sigprocmask(SIG_SETMASK, mask, NULL);
+}
+
 bool
 io_exec(struct io *io, enum io_type type, const char *dir, char * const env[], const char *argv[], int custom)
 {
 	int pipefds[2] = { -1, -1 };
 	bool read_from_stdin = type == IO_RD && (custom & IO_RD_FORWARD_STDIN);
 	bool read_with_stderr = type == IO_RD && (custom & IO_RD_WITH_STDERR);
+	sigset_t all_signals, old_mask;
 
 	io_init(io);
 
@@ -380,7 +406,16 @@ io_exec(struct io *io, enum io_type type, const char *dir, char * const env[], c
 		pipefds[1] = custom;
 	}
 
-	if ((io->pid = fork())) {
+	sigfillset(&all_signals);
+	sigprocmask(SIG_SETMASK, &all_signals, &old_mask);
+
+	/* fork() copies the page tables, which takes tens of milliseconds once
+	 * a view holds a few GB (e.g. the main view of nixpkgs).  The child of a
+	 * vfork() borrows tig's memory instead, and tig waits until it calls
+	 * exec.  It must not change anything there that tig still needs, so
+	 * putenv() below calls for a fork(). */
+	if ((io->pid = env && env[0] ? fork() : vfork())) {
+		sigprocmask(SIG_SETMASK, &old_mask, NULL);
 		if (io->pid == -1)
 			io->error = errno;
 		if (pipefds[!(type == IO_WR)] != -1)
@@ -436,13 +471,7 @@ io_exec(struct io *io, enum io_type type, const char *dir, char * const env[], c
 					putenv(env[i]);
 		}
 
-		signal(SIGHUP, SIG_DFL);
-		signal(SIGINT, SIG_DFL);
-		signal(SIGPIPE, SIG_DFL);
-#ifdef DEBUG
-		signal(SIGSEGV, SIG_DFL);
-#endif
-
+		io_reset_signals(&old_mask);
 		execvp(argv[0], (char *const*) argv);
 
 		close(STDOUT_FILENO);
