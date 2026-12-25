@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
 import { getLogger } from "@logtape/logtape";
 import { parse_file_section, type diff_section, type file_info } from "./diff_parser.ts";
-import { ensure_document_langs, highlight_sides, frame_content, SLICE_MS } from "./highlight.ts";
+import { ensure_document_langs, highlight_sides, frame_content, SLICE_MS, type diff_side } from "./highlight.ts";
 import { detect_lang } from "./lang_map.ts";
 import { cat_blob, content_identity, read_worktree_file, has_textconv, repo_info } from "./git.ts";
 import { config } from "./config.ts";
@@ -166,6 +166,24 @@ async function load_side(cwd: string, path: string | null, oid: string | null,
 	return { identity, lang, bom, lines: text.split("\n") };
 }
 
+/** One side of a file diff for highlight_sides(): `doc`, which load_side()
+ * returned for `path` and `oid`, with the lines to render, `wanted`; or
+ * null without a `doc`.  `file` is as in diff_side. */
+function to_render(cwd: string, path: string | null, oid: string | null, file: string,
+		   doc: side_doc | null, wanted: readonly number[]): diff_side | null {
+	if (doc === null) {
+		return null;
+	}
+	const { identity, lang, lines } = doc;
+	return { file, identity, lang, lines, wanted, reload: reader(cwd, path, oid) };
+}
+
+/** A function that loads a side again from the object database.  (A closure
+ * keeps the variables of its surroundings; these don't include a text.) */
+function reader(cwd: string, path: string | null, oid: string | null): diff_side["reload"] {
+	return async () => oid === null ? null : await load_side(cwd, path, oid, false);
+}
+
 /**
  * Produce the highlighted output for a parsed file section, or null when
  * any correctness precondition fails and the raw bytes must be used.
@@ -218,9 +236,10 @@ async function highlight_file_section(cwd: string, section: diff_section,
 		});
 	}
 
+	const file = `${cwd}\0${check_path}`;
 	const [old_sgr, new_sgr] = await highlight_sides(
-		old_doc === null ? null : { ...old_doc, wanted: info.old_rows },
-		new_doc === null ? null : { ...new_doc, wanted: info.new_rows },
+		to_render(cwd, info.old_path, info.old_oid, file, old_doc, info.old_rows),
+		to_render(cwd, info.new_path, info.new_oid, file, new_doc, info.new_rows),
 		info.aligned, deadline, cancelled);
 	if (old_sgr === null && new_sgr === null) {
 		// Nothing to style (budget exhausted or size-guarded): the raw

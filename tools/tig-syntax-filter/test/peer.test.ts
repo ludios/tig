@@ -2,13 +2,14 @@
  * highlight_sides() renders both sides of a diff exactly as independent
  * passes over each side would, while copying one side's line-start
  * states into the other wherever the two documents are equal, whichever
- * side goes first, and even when the claimed alignment is wrong.
+ * side goes first, and even when the claimed alignment is wrong.  So it
+ * does while copying states from the last version of the file.
  */
 
 import { describe, it, expect, beforeAll } from "vitest";
 import * as fc from "fast-check";
 import { A } from "ayy";
-import { init_highlighter, ensure_lang, highlight_lines, highlight_sides, stats } from "../src/highlight.ts";
+import { init_highlighter, ensure_lang, highlight_lines, highlight_sides, align_versions, stats, type diff_side } from "../src/highlight.ts";
 import type { aligned_run } from "../src/diff_parser.ts";
 
 beforeAll(async () => {
@@ -99,6 +100,11 @@ function normalize_edits(raw: edit[], length: number): edit[] {
 
 let case_number = 0;
 
+/** A diff_side of the TypeScript document `lines`. */
+function side_of(file: string, identity: string, lines: readonly string[], wanted: readonly number[]): diff_side {
+	return { file, identity, lang: "typescript", lines, wanted, reload: async () => ({ identity, lines }) };
+}
+
 /** All line numbers of `lines`, 1-based. */
 function all_rows(lines: readonly string[]): number[] {
 	return lines.map((_, i) => i + 1);
@@ -108,9 +114,11 @@ describe("highlight_sides", () => {
 	it("renders both sides as independent passes would", async () => {
 		await fc.assert(fc.asyncProperty(case_arb, async ({ old_lines, raw_edits, old_first, wrong_alignment }) => {
 			const n = ++case_number;
+			// The last version of the file is an unrelated document.
+			const file = "peer|random";
 			const { new_lines, aligned } = apply_edits(old_lines, normalize_edits(raw_edits, old_lines.length));
-			const old_side = { identity: `peer|old|${n}`, lang: "typescript", lines: old_lines, wanted: all_rows(old_lines) };
-			const new_side = { identity: `peer|new|${n}`, lang: "typescript", lines: new_lines, wanted: all_rows(new_lines) };
+			const old_side = side_of(file, `peer|old|${n}`, old_lines, all_rows(old_lines));
+			const new_side = side_of(file, `peer|new|${n}`, new_lines, all_rows(new_lines));
 			if (old_first) {
 				// Cached states make the old side go first.
 				await highlight_lines(old_side.identity, "typescript", old_lines, [old_lines.length], null);
@@ -131,8 +139,9 @@ describe("highlight_sides", () => {
 			// pool's own comment closes them again, a few lines later.
 			const old_lines = ["/* opened", ...body];
 			const new_lines = ["/* opened */", ...body];
-			const old_side = { identity: `peer|converge-${first}|old`, lang: "typescript", lines: old_lines, wanted: [1, 3001] };
-			const new_side = { identity: `peer|converge-${first}|new`, lang: "typescript", lines: new_lines, wanted: [1, 3001] };
+			const file = `peer|converge-${first}`;
+			const old_side = side_of(file, `peer|converge-${first}|old`, old_lines, [1, 3001]);
+			const new_side = side_of(file, `peer|converge-${first}|new`, new_lines, [1, 3001]);
 			const aligned = [{ old_start: 2, new_start: 2, count: Infinity }];
 			await highlight_sides(first === "old" ? old_side : null, first === "new" ? new_side : null, aligned, null);
 			const tokenized = stats.tokenized_lines;
@@ -145,4 +154,53 @@ describe("highlight_sides", () => {
 			expect(copier_sgr).toEqual(reference);
 		});
 	}
+
+	it("copies the states of the last version of the file, past several edits", async () => {
+		const file = "peer|last-version";
+		const lines = Array.from({ length: 3000 }, (_, i) => `${LINE_POOL[i % LINE_POOL.length]!} // ${i}`);
+		// Edits next to the pool's first line, which is in no comment or
+		// template: the states converge again right after them.
+		const other = lines.flatMap((line, i) => i % 450 === 240 ? [] : i % 450 === 90 ? [line, "f();", "g();"] : [line]);
+		const side = (name: string, side_lines: readonly string[]) =>
+			side_of(file, `peer|last-version|${name}`, side_lines, [side_lines.length]);
+
+		await highlight_sides(null, side("first", lines), [], null);
+		// A view of only the top doesn't take the place of the deep one.
+		await highlight_sides(null, { ...side("top", ["x();", ...lines]), wanted: [5] }, [], null);
+		for (const [name, side_lines] of [["other", other], ["first again", ["let a;", ...lines]]] as const) {
+			const tokenized = stats.tokenized_lines;
+			const [, sgr] = await highlight_sides(null, side(name, side_lines), [], null);
+			expect(stats.tokenized_lines - tokenized).toBeLessThan(100);
+			expect(sgr).toEqual(await highlight_lines(`peer|last-version-ref|${name}`, "typescript", side_lines, [side_lines.length], null));
+		}
+	});
+});
+
+describe("align_versions", () => {
+	it("returns ordered runs of equal lines within the depth", () => {
+		fc.assert(fc.property(fc.array(line_arb), fc.array(line_arb), fc.nat({ max: 12 }), (lines, peer_lines, cut) => {
+			const depth = Math.max(0, lines.length - cut);
+			let next = 1;
+			let peer_next = 1;
+			for (const { start, peer_start, count } of align_versions(lines, peer_lines, depth)) {
+				expect(count).toBeGreaterThan(0);
+				expect(start).toBeGreaterThanOrEqual(next);
+				expect(peer_start).toBeGreaterThanOrEqual(peer_next);
+				next = start + count;
+				peer_next = peer_start + count;
+				expect(lines.slice(start - 1, next - 1)).toEqual(peer_lines.slice(peer_start - 1, peer_next - 1));
+			}
+			expect(next - 1).toBeLessThanOrEqual(depth);
+		}));
+	});
+
+	it("aligns everything but the edits", () => {
+		const lines = Array.from({ length: 1000 }, (_, i) => `line ${i}`);
+		const peer_lines = [...lines.slice(0, 100), "new", ...lines.slice(100, 500), ...lines.slice(700)];
+		expect(align_versions(lines, peer_lines, 1000)).toEqual([
+			{ start: 1, peer_start: 1, count: 100 },
+			{ start: 101, peer_start: 102, count: 400 },
+			{ start: 701, peer_start: 502, count: 300 },
+		]);
+	});
 });

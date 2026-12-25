@@ -100,6 +100,12 @@ function doc_entry_bytes(entry: doc_entry): number {
 /** Byte-budgeted LRU: cache_key() -> doc_entry. */
 const doc_cache = new ByteLRU<doc_entry>(config.line_cache_mb * 1048576, doc_entry_bytes);
 
+/** LRU of 1024 entries: diff_side.file -> the version of that file whose
+ * states highlight_sides() last cached, to copy from into other versions.
+ * This doesn't keep the lines, which can take more memory than the states:
+ * reading them again is quick compared to tokenizing. */
+const last_versions = new ByteLRU<Pick<diff_side, "identity" | "lang" | "reload">>(1024, () => 1);
+
 /** Running counters for diagnostics and tests.  Lines that skip the
  * grammar (see tokenize_line()) count as run through it. */
 export const stats = {
@@ -802,7 +808,7 @@ class HighlightPass {
 		this.store();
 		const elapsed = performance.now() - started;
 		if (elapsed > 200) {
-			logger.info("{lang} through line {depth}: tokenized {tokenized} lines, copied {copied} lines' states from the other side, re-tokenized {retokenized} lines to render them, in {ms}ms", () => ({
+			logger.info("{lang} through line {depth}: tokenized {tokenized} lines, copied {copied} lines' states from another version, re-tokenized {retokenized} lines to render them, in {ms}ms", () => ({
 				lang: this.lang, depth: this.depth,
 				tokenized: this.counted.tokenized_lines,
 				copied: this.counted.copied_lines,
@@ -921,18 +927,120 @@ export async function highlight_lines(identity: string, lang: string, lines: rea
 	}
 }
 
+/** After how many equal lines in a row align_versions() takes two versions
+ * of a document to be aligned again. */
+const RESYNC_LINES = 3;
+
+/** How many lines align_versions() skips at most, over both versions, to
+ * align them again. */
+const RESYNC_WINDOW = 400;
+
+/**
+ * Align two versions of a document, for peer_doc.  This is quick rather
+ * than exact: wherever the versions differ, it skips the fewest lines that
+ * make the next RESYNC_LINES equal, and stops if that takes more than
+ * RESYNC_WINDOW.
+ *
+ * @param lines       The lines of the version to copy states into.
+ * @param peer_lines  The lines of the version to copy them from.
+ * @param depth       How many of `lines` to align.
+ * @returns           The runs of equal lines, as in peer_doc.
+ */
+export function align_versions(lines: readonly string[], peer_lines: readonly string[],
+			       depth: number): { start: number, peer_start: number, count: number }[] {
+	const runs: { start: number, peer_start: number, count: number }[] = [];
+
+	/** How many lines to skip in each version from `i` and `peer_i` on, or
+	 * null if nothing within the window aligns them. */
+	const find_resync = (i: number, peer_i: number): { skip: number, peer_skip: number } | null => {
+		for (let skipped = 1; skipped <= RESYNC_WINDOW; skipped++) {
+			for (let skip = 0; skip <= skipped; skip++) {
+				const peer_skip = skipped - skip;
+				let equal = 0;
+				while (equal < RESYNC_LINES && i + skip + equal < lines.length &&
+				       lines[i + skip + equal] === peer_lines[peer_i + peer_skip + equal]) {
+					equal++;
+				}
+				if (equal === RESYNC_LINES) {
+					return { skip, peer_skip };
+				}
+			}
+		}
+		return null;
+	};
+
+	let i = 0;
+	let peer_i = 0;
+	while (i < depth) {
+		let count = 0;
+		while (i + count < depth && lines[i + count] === peer_lines[peer_i + count]) {
+			count++;
+		}
+		if (count > 0) {
+			runs.push({ start: i + 1, peer_start: peer_i + 1, count });
+		}
+		i += count;
+		peer_i += count;
+		const resync = i < depth ? find_resync(i, peer_i) : null;
+		if (resync === null) {
+			break;
+		}
+		i += resync.skip;
+		peer_i += resync.peer_skip;
+	}
+	return runs;
+}
+
 /** One side of a file diff: its document and the lines to render. */
 export interface diff_side {
+	/** Which file the document is a version of: a repository's directory
+	 * and a path in it, in any form that is the same for each version. */
+	file: string,
 	identity: string,
 	lang: string,
 	lines: readonly string[],
 	/** As for highlight_lines(). */
 	wanted: readonly number[],
+	/** Reads the document again: its identity and lines, or null when it is
+	 * gone.  This is kept, so it must not hold on to `lines`. */
+	reload: () => Promise<{ identity: string, lines: readonly string[] } | null>,
 }
 
-/** How many line-start states the cache has for `side`'s document. */
-function cached_state_count(hl: Highlighter, side: diff_side): number {
-	return doc_cache.get(cache_key(hl, side.identity, side.lang))?.states.length ?? 0;
+/** How many line-start states the cache has for `doc`. */
+function cached_state_count(hl: Highlighter, doc: { identity: string, lang: string }): number {
+	return doc_cache.get(cache_key(hl, doc.identity, doc.lang))?.states.length ?? 0;
+}
+
+/** The version of `side`'s file to copy states from, or undefined when
+ * there is none that has states which `side` needs and lacks. */
+async function last_version_peer(hl: Highlighter, side: diff_side): Promise<peer_doc | undefined> {
+	const last = last_versions.get(side.file);
+	const depth = side.wanted.reduce((deepest, line) => Math.max(deepest, line), 0);
+	const known = cached_state_count(hl, side);
+	if (last === undefined || last.lang !== side.lang || known > depth ||
+	    cached_state_count(hl, last) <= known) {
+		return undefined;
+	}
+	const doc = await last.reload();
+	// The states only belong to the lines of the same document.
+	if (doc === null || doc.identity !== last.identity) {
+		return undefined;
+	}
+	return {
+		identity: doc.identity,
+		lines: doc.lines,
+		runs: align_versions(side.lines, doc.lines, Math.min(depth, side.lines.length)),
+	};
+}
+
+/** Keep the document of `side` as the last version of its file, unless
+ * the one that is kept has more cached states. */
+function keep_version(hl: Highlighter, side: diff_side): void {
+	const last = last_versions.get(side.file);
+	const count = cached_state_count(hl, side);
+	if (count > 0 && (last === undefined || last.lang !== side.lang || count >= cached_state_count(hl, last))) {
+		last_versions.set(side.file, { identity: side.identity, lang: side.lang, reload: side.reload });
+	}
 }
 
 /**
@@ -943,7 +1051,8 @@ function cached_state_count(hl: Highlighter, side: diff_side): number {
  * has been tokenized, and while its states stay cached, the other side
  * costs about as much as the diff (unless the grammar's states after a
  * hunk never converge again), and so does a neighboring commit's diff of
- * the same file.
+ * the same file.  The side that goes first, or that is alone, copies from
+ * the last version of its file that was rendered, whichever that was.
  *
  * @param old_side  The old side, or null when it has nothing to render
  *                  or its source is unavailable.
@@ -959,14 +1068,22 @@ export async function highlight_sides(old_side: diff_side | null, new_side: diff
 				      aligned: readonly aligned_run[], deadline: number | null,
 				      cancelled?: () => boolean): Promise<[Map<number, string> | null, Map<number, string> | null]> {
 	A(highlighter !== null, "highlighter not initialized");
-	const render = (side: diff_side | null, peer?: peer_doc): Promise<Map<number, string> | null> | null =>
-		side === null ? null : highlight_lines(side.identity, side.lang, side.lines, side.wanted, deadline, cancelled, peer);
+	const hl = highlighter;
+	const render = async (side: diff_side | null, peer?: peer_doc): Promise<Map<number, string> | null> => {
+		if (side === null) {
+			return null;
+		}
+		const sgr = await highlight_lines(side.identity, side.lang, side.lines, side.wanted, deadline, cancelled,
+						  peer ?? await last_version_peer(hl, side));
+		keep_version(hl, side);
+		return sgr;
+	};
 	if (old_side === null || new_side === null || old_side.lang !== new_side.lang) {
 		const old_sgr = await render(old_side);
 		const new_sgr = await render(new_side);
 		return [old_sgr, new_sgr];
 	}
-	if (cached_state_count(highlighter, old_side) > cached_state_count(highlighter, new_side)) {
+	if (cached_state_count(hl, old_side) > cached_state_count(hl, new_side)) {
 		const old_sgr = await render(old_side);
 		const new_sgr = await render(new_side, {
 			identity: old_side.identity,
