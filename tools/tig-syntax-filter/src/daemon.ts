@@ -39,6 +39,10 @@ const IDLE_EXIT_MS = 24 * 60 * 60 * 1000;
  * (resuming at half); bounds daemon memory against a fast writer. */
 const INPUT_QUEUE_BYTES = 8 * 1048576;
 
+/** Interval between keepalives.  It is also how long work for a client that
+ * was killed can go on, while the diff that the user moved to waits. */
+const HEARTBEAT_MS = 50;
+
 /** Serve one client connection; resolves when the connection is done. */
 function handle_connection(socket: net.Socket): Promise<void> {
 	return new Promise((resolve) => {
@@ -68,7 +72,7 @@ function handle_connection(socket: net.Socket): Promise<void> {
 				if (socket.writableLength === 0) {
 					socket.write("P 0\n");
 				}
-			}, 500);
+			}, HEARTBEAT_MS);
 		};
 		const stop_heartbeat = (): void => {
 			if (heartbeat !== null) {
