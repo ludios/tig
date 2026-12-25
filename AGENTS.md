@@ -55,12 +55,6 @@ When waiting on something, avoid `sleep N` where N > 10; use built-in task watch
 
 To run commands in the background and then wait for them, end each command with `&` directly (not `( command & )`, because `wait` doesn't wait for a command inside a subshell), then run `wait` in the same shell. Never wait in a loop on `pgrep -f PATTERN`: the looping shell's own command line contains PATTERN, so `pgrep` keeps finding that shell and the loop never ends.
 
-Run long-running commands such as reviews, benchmarks, long builds, and test suites through `rejoin` in one Bash call with `run_in_background` (for example, `rejoin cargo test`). Pass one executable and its arguments. For a pipeline or `&&`, use `rejoin sh -c '…'`. The job's stdin is `/dev/null`. `rejoin` streams the job's combined stdout and stderr to stdout and returns the command's exit status (125 if `rejoin` itself fails).
-
-- Stopping `rejoin` with `TaskStop` leaves the job running. To stop the job, run the `kill` command that `rejoin` prints on stderr.
-- After an interruption, repeat the exact `rejoin` command in the same directory. If the job is still running, `rejoin` prints the output from the beginning and follows new output until the job ends. If the job has ended and the job record still exists, `rejoin` prints the complete saved output and returns the saved exit status.
-- `rejoin` removes the job record after the job has ended and `rejoin` has printed all the output. If `rejoin` doesn't find a matching record, `rejoin` starts a fresh job. Agent sessions share jobs for the same directory and command, so check the start time on stderr if an existing job might predate your edits.
-
 If git objects are broken: don't investigate, just try again in 7 seconds; if still broken: AskUserQuestion "Have you fixed it yet?" Y/N.
 
 # Avoid consuming tokens in excess
@@ -74,6 +68,8 @@ If you're Claude and are spending a lot of time in hairy / complex code, ask Ast
 	EOF
 
 Keep the prompt in the quoted heredoc. The shell then expands nothing in the prompt, and `codex exec` gets a stdin that ends (given a stdin that never ends, `codex exec` waits forever). Stdout gets only Astra's answer; LOG_FILE gets everything else that Astra did.
+
+Note: Astra 6.3 is known to be very misaligned; check everything in its answers.
 
 # The user isn't always right
 
@@ -101,7 +97,7 @@ If you can't fetch something, use google-chrome or curl_chrome152 on this machin
 
 Write like a person who knows classic style i.e. _Clear and Simple as the Truth_; English must be maximally unambiguous, even if it becomes longer. Think as a reader, and read the text every possible way. For example, never write "cannot change a hash once set" instead of "cannot change a hash (if already set)".
 
-!! Important !! Negate the verb (not the noun) with e.g. "I didn't ..." or "Don't make a ..." instead of sticking "no" before some noun; very bad: "Make no piece picker when ...", "needs no", etc.
+!! Important !! Don't negate a verb by putting "no" on its object. Very bad: "Make no piece picker when ...", "needs no lock"; instead: "Don't make a piece picker when ...", "doesn't need a lock". But "has no ..." is fine, and so is any "no" that isn't on the object of a verb, e.g. "no other prop can replace it", "there are no tasks", "no longer".
 
 If you're Claude, you can also ask Astra to rewrite stuff, with the `codex exec` command shown earlier in this file.
 
@@ -162,7 +158,7 @@ Try writing a function in different ways and see which version is better.
 
 Sometimes a program can log or assert to generate interesting observations which feed into further development of the program. We do our own science on the outputs later to improve the program.
 
-When there are multiple good ways to implement something, especially involving state or the definition of a type: please ask the user. User loves AskUserQuestion, but please explain the problem correctly in the regular session before asking the question.
+AskUserQuestion: if not requesting permission or what the user saw or did, try to first resolve the decision yourself using the `think-and-decide` skill.
 
 # Project map
 
@@ -275,18 +271,19 @@ Automatically commit your changes with this commit template:
 	Only if needed: a longer description of the change being made, esp. why. Never _start_ a paragraph writing about the prior state of the code here, except where it is very needed; in those cases be very explicit with e.g. "Previously, "
 
 	Model-output: model name e.g. Claude Mythos 5.2
+	Model-output: another, if > 1
 
 	Session-file: ~/.claude/projects/[...]/[...].jsonl
 
 # Code review after each commit
 
-After each commit made, get it reviewed by Codex and by Claude, at xhigh reasoning effort (but Claude's fallback model at a lower effort), by running this in the repository's top directory, in one Bash call with `run_in_background` (the reviews can take many minutes):
+After each commit made, get it reviewed by other agents, by running this in the repository's top directory, in one Bash call with `run_in_background` (the reviews can take many minutes):
 
-	rejoin review-commits <sha>
+	review-commits <sha>
 
-If you made several commits, ensure reviews cover them all: either run `rejoin review-commits <sha>` once for each commit, or review the whole batch at once with `rejoin review-commits <sha before your first commit>..<sha of your last commit>`.
+If you made several commits, ensure reviews cover them all: either run `review-commits <sha>` once for each commit, or review the whole batch at once with `review-commits <sha before your first commit>..<sha of your last commit>`.
 
-`review-commits` runs the reviewers in a `git clone --shared` of the repository, saves each review in ~/.ai-code-reviews, and prints every review, each under a line with the path of its file. Once every reviewer has exited, it deletes the clone, and exits with status 1 if any reviewer failed. Give it commit hashes, not refs such as HEAD, so that the same command names the same commits after another commit. If a window reload stopped this command before it printed the reviews, run exactly the same command again in the same directory: `rejoin` then prints the reviews of the first run (waiting for any reviewer still running), and doesn't start new reviewers.
+`review-commits` runs the reviewers in a `git clone --shared` of the repository, saves each review in ~/.ai-code-reviews, and prints every review, each under a line with the path of its file. Once every reviewer has exited, it deletes the clone, and exits with status 1 if any reviewer failed. Give it commit hashes, not refs such as HEAD, so that the same command names the same commits after another commit.
 
 Notes:
 
