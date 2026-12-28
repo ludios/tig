@@ -51,7 +51,7 @@ in the repository root.
   only Template Toolkit, for `.tt` and `.tt3` files.
 - `themes/one-monokai.json` — the theme (MIT, see `one-monokai.LICENSE`),
   vendored verbatim so it can be re-imported wholesale. Terminal-readability
-  deviations from it (currently: a brighter comment foreground) are applied at
+  deviations from it (currently: brighter comments, Markdown punctuation and diff headers) are applied at
   load time by `TOKEN_COLOR_OVERRIDES` in `src/highlight.ts`.
 
 ## Build and install

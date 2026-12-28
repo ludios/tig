@@ -13,7 +13,7 @@ import { createOnigurumaEngine } from "shiki/engine/oniguruma";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SectionSplitter, type diff_section } from "../src/diff_parser.ts";
-import { init_highlighter, ensure_lang, emit_sgr_line, highlight_lines, stats, CHUNK_LINES, MAX_LINE_CHARS, TOKEN_COLOR_OVERRIDES } from "../src/highlight.ts";
+import { apply_token_color_overrides, init_highlighter, ensure_lang, emit_sgr_line, highlight_lines, stats, CHUNK_LINES, MAX_LINE_CHARS } from "../src/highlight.ts";
 import { highlight_prefix } from "./highlight_prefix.ts";
 import { process_section, raw_section_output } from "../src/process.ts";
 
@@ -30,10 +30,8 @@ beforeAll(async () => {
 	await ensure_lang("typescript");
 	const theme = JSON.parse(await readFile(join(HERE, "..", "themes", "one-monokai.json"), "utf8"));
 	theme.name = "one-monokai";
-	// Match the daemon's terminal-readability override so reference
-	// emissions are byte-comparable.
-	theme.tokenColors.find((rule: { name?: string }) => rule.name === "Comment")
-		.settings.foreground = TOKEN_COLOR_OVERRIDES["Comment"];
+	// Reference emissions must be byte-comparable with the daemon's.
+	apply_token_color_overrides(theme);
 	reference = await createHighlighter({
 		themes: [theme],
 		langs: ["typescript"],

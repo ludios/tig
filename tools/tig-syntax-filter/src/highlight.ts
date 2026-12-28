@@ -30,13 +30,17 @@ const logger = getLogger(["tig-syntax", "highlight"]);
  * upstream so it can be re-imported wholesale; terminal-readability
  * deviations live here, where they are visible and reviewable.
  *
- * Comment: upstream's #676f7d is a dim gray-blue tuned for the theme's own
- * editor background.  tig draws code over its diff row tints instead, where
- * that gray is hard to read; this one is ~36% brighter in the same hue, for a
- * contrast ratio of at least 4.5 on the tints of contrib/tig-syntax.tigrc.
+ * Upstream's #676f7d (comments, and Markdown's `#`, `*` and `**`) and #75715E
+ * (the headers of a .diff file) are tuned for the theme's own editor
+ * background.  tig draws code over its diff row tints instead, where they are
+ * hard to read.  This gray-blue has the hue of #676f7d and is ~36% brighter: in
+ * 24-bit color, its contrast ratio is at least 4.5 on the tints of
+ * contrib/tig-syntax.tigrc.
  */
-export const TOKEN_COLOR_OVERRIDES: Record<string, string> = {
-	Comment: "#8c97aa",
+const TOKEN_COLOR_OVERRIDES: Record<string, string> = {
+	"Comment":             "#8c97aa",
+	"Markup: Punctuation": "#8c97aa",
+	"diff.header":         "#8c97aa",
 };
 
 /** Lines at least this long, in UTF-16 code units (JavaScript string
@@ -165,7 +169,7 @@ const passes_inflight = new Map<string, {
  * asserting that each names an existing rule with a foreground, so
  * re-importing a theme with renamed rules can't silently drop one.
  */
-function apply_token_color_overrides(theme: { tokenColors?: unknown }): void {
+export function apply_token_color_overrides(theme: { tokenColors?: unknown }): void {
 	const rules = theme.tokenColors;
 	A(Array.isArray(rules), "theme has no tokenColors array");
 	for (const [name, foreground] of Object.entries(TOKEN_COLOR_OVERRIDES)) {
