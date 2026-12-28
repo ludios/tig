@@ -22,6 +22,13 @@ set git-colors = no
 color diff-add	default	rgb:22331f
 color diff-del	default	rgb:3b2626
 
+# The selected line and the title bars.  By default, these are white on the
+# terminal's green or blue, which is hard to read in many terminals: `white`
+# is often a light gray, and the green or blue is often light too.
+color cursor		rgb:ffffff	rgb:3a3f4b
+color cursor-blur	rgb:ffffff	rgb:1a7000
+color title-focus	rgb:ffffff	rgb:3558c8	bold
+color title-blur	rgb:dddddd	rgb:2a3766
+
 # Optional: match the theme's editor background and foreground exactly.
 #color default	rgb:abb2bf	rgb:282c34
-#color cursor	white	rgb:3a3f4b
