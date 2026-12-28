@@ -198,7 +198,7 @@ foreach_line_rule(line_rule_visitor_fn visitor, void *data)
 /* How rgb:RRGGBB colors are realized on the terminal; chosen by
  * init_colors() from the truecolor option and terminal capabilities. */
 enum color_tier {
-	COLOR_TIER_INDEXED,	/* quantize to the nearest xterm-256 entry */
+	COLOR_TIER_INDEXED,	/* quantize to an xterm-256 or basic color */
 	COLOR_TIER_PALETTE,	/* reprogram unused palette slots to exact RGB */
 	COLOR_TIER_DIRECT,	/* pass packed 24-bit values (terminfo RGB) */
 };
@@ -242,6 +242,36 @@ rgb_to_256(int rgb)
 	if (gray_dist < cube_dist)
 		return 232 + gray_index;
 	return 16 + 36 * ri + 6 * gi + bi;
+}
+
+/*
+ * Map a 24-bit RGB value to the basic color (0..7) of the most similar hue.
+ * A dark value becomes black, and a light one with little hue white.
+ */
+static int
+rgb_to_basic(int rgb)
+{
+	int r = (rgb >> 16) & 0xff, g = (rgb >> 8) & 0xff, b = rgb & 0xff;
+	int max = MAX(r, MAX(g, b));
+
+	if (max < 96) {
+		return COLOR_BLACK;
+	}
+	/* The basic colors are sums of COLOR_RED, COLOR_GREEN and COLOR_BLUE. */
+	return (3 * r >= 2 * max ? COLOR_RED : 0)
+	     + (3 * g >= 2 * max ? COLOR_GREEN : 0)
+	     + (3 * b >= 2 * max ? COLOR_BLUE : 0);
+}
+
+/*
+ * Map a 24-bit RGB value to a palette index that the terminal has.  Curses
+ * rejects a pair with an index of COLORS or more, and then draws it as black
+ * on black.
+ */
+static int
+rgb_to_index(int rgb)
+{
+	return COLORS < 256 ? rgb_to_basic(rgb) : rgb_to_256(rgb);
 }
 
 /* Palette-reprogramming state: which RGB value each slot was programmed to
@@ -309,8 +339,8 @@ palette_reset(void)
 /*
  * Program `rgb` into a free palette slot, reusing an existing mapping when
  * one exists.  Slots are taken from the top of the palette down to keep away
- * from commonly used low indices.  Returns the slot, or a quantized xterm-256
- * index when no free slot remains.
+ * from commonly used low indices.  Returns the slot, or the index of a similar
+ * color when no free slot remains.
  */
 static int
 palette_alloc(int rgb)
@@ -330,7 +360,7 @@ palette_alloc(int rgb)
 		}
 	}
 
-	return rgb_to_256(rgb);
+	return rgb_to_index(rgb);
 }
 
 /* The RGB value a given xterm-256 palette index stands for. */
@@ -373,7 +403,7 @@ resolve_color(int color)
 		if (COLORS >= (1 << 24))
 			return xterm256_to_rgb(rgb_to_256(COLOR_RGB_VALUE(color)));
 #endif
-		return rgb_to_256(COLOR_RGB_VALUE(color));
+		return rgb_to_index(COLOR_RGB_VALUE(color));
 	}
 }
 

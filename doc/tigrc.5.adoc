@@ -326,7 +326,8 @@ The following variables can be set:
 	How `rgb:RRGGBB` colors are realized. 'auto' (the default) passes
 	exact 24-bit values on terminals whose terminfo advertises direct
 	color (e.g. 'xterm-direct', 'tmux-direct') and otherwise quantizes
-	to the nearest of the 256 xterm colors. 'palette' additionally
+	to the nearest of the 256 xterm colors, or to one of the 8 basic
+	colors on terminals with fewer than 256. 'palette' additionally
 	allows tig to reprogram unused palette slots to exact values on
 	terminals that support color redefinition; this mutates the
 	terminal's palette for the session and may not be restored on exit.
