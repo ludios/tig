@@ -424,8 +424,8 @@ color "    Assisted-by:"	yellow	default
 color "    Fixes:"		yellow	default
 color "    Link:"		yellow	default
 color default			default	default	normal
-color cursor			white	green	bold
-color cursor-blur		white	green
+color cursor			rgb:ffffff	rgb:1a7000	bold
+color cursor-blur		rgb:ffffff	rgb:1a7000
 color status			green	default
 color delimiter			magenta	default
 color date			blue	default
@@ -439,8 +439,8 @@ color file			default	default
 color grep.file			blue	default
 color file-size			default	default
 color line-number		cyan	default
-color title-blur		white	blue
-color title-focus		white	blue	bold
+color title-blur		rgb:dddddd	rgb:1f2f7a
+color title-focus		rgb:ffffff	rgb:3558c8	bold
 color main-commit		default	default
 color main-annotated		default	default	bold
 color main-tag			magenta	default	bold
