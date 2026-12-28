@@ -439,7 +439,7 @@ color file			default	default
 color grep.file			blue	default
 color file-size			default	default
 color line-number		cyan	default
-color title-blur		rgb:dddddd	rgb:1f2f7a
+color title-blur		rgb:dddddd	rgb:1f3a7a
 color title-focus		rgb:ffffff	rgb:3558c8	bold
 color main-commit		default	default
 color main-annotated		default	default	bold
