@@ -21,6 +21,7 @@
 
 - The user's `~/.gitconfig` sets `color.diff.*` and `color.diff-highlight.*`. tig's `git-colors` option (on by default) maps those onto `diff-add`, `diff-del` and the rest after the tigrc loads, so a `color diff-add ...` in a tigrc seems to be ignored. Put `set git-colors = no` in any tigrc for a colour experiment.
 - To drive tig, use Python's `pty.fork` with `TERM=xterm-direct`, send keys, and grep the output for SGR sequences such as `38:2::R:G:Bm`. The child's stderr goes to the pty, not to the shell's `2>`; to capture it, `dup2` a file onto it in the child.
+- To check contrast in every view, feed that output to a pyte screen (`uv run --with pyte`) and compute the WCAG ratio of each (foreground, background) pair that has text. First rewrite `38:2::R:G:B` to `38;2;R;G;B`, which pyte understands, and hold back an escape sequence that a read cut in two. The user's terminal (2026-12-28, from a screenshot) shows green as #1ca800, blue #7896ff, magenta #dc18dc, yellow #c0a000, cyan #00a89a, white #bfbfbf, and bold as the bright colors, so white text on its green or blue is unreadable.
 - `TIGRC_SYSTEM=/dev/null` drops all default bindings. A `:` in a `TIG_SCRIPT` is then an unknown key, and tig hangs waiting on the tty. Point `TIGRC_SYSTEM` at the repository's `tigrc` instead.
 - A child made by `pty.fork` is in an orphaned process group, so the kernel discards the job-control stops (SIGTSTP, SIGTTIN, SIGTTOU) sent to it. To test a real Ctrl-Z and `fg`, run tig from `bash --norc -i` inside the pty.
 
