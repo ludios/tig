@@ -327,7 +327,8 @@ The following variables can be set:
 	exact 24-bit values on terminals whose terminfo advertises direct
 	color (e.g. 'xterm-direct', 'tmux-direct') and otherwise quantizes
 	to the nearest of the 256 xterm colors, or to one of the 8 basic
-	colors on terminals with fewer than 256. 'palette' additionally
+	colors on terminals with fewer than 256 (or with direct color, if
+	tig was built without extended color pairs). 'palette' additionally
 	allows tig to reprogram unused palette slots to exact values on
 	terminals that support color redefinition; this mutates the
 	terminal's palette for the session and may not be restored on exit.
@@ -1067,8 +1068,8 @@ Or in the Git configuration files:
 	# A strange looking cursor line
 	cursor		= red	default underline
 	# UI colors
-	title-blur	= white	blue
-	title-focus	= white	blue	bold
+	title-blur	= rgb:dddddd	rgb:1f3a7a
+	title-focus	= rgb:ffffff	rgb:3558c8	bold
 # View-specific color
 [tig "color.tree"]
 	date		= cyan	default	bold
