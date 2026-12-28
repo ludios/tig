@@ -264,14 +264,16 @@ rgb_to_basic(int rgb)
 }
 
 /*
- * Map a 24-bit RGB value to a palette index that the terminal has.  Curses
- * rejects a pair with an index of COLORS or more, and then draws it as black
- * on black.
+ * Map a 24-bit RGB value to a color number that the terminal shows as a
+ * similar color.  Only a terminal with 256 colors has the xterm-256 palette.
+ * With fewer, curses rejects a pair with an index of COLORS or more, and then
+ * draws it as black on black; with more, an index above 7 is a packed RGB
+ * value, which is nearly black.
  */
 static int
 rgb_to_index(int rgb)
 {
-	return COLORS < 256 ? rgb_to_basic(rgb) : rgb_to_256(rgb);
+	return COLORS == 256 ? rgb_to_256(rgb) : rgb_to_basic(rgb);
 }
 
 /* Palette-reprogramming state: which RGB value each slot was programmed to
