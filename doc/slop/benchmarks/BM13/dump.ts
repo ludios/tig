@@ -47,7 +47,7 @@ for (const [file, name] of vendored) {
 
 const theme = JSON.parse(await readFile(new URL("themes/one-monokai.json", FILTER), "utf8"));
 // TOKEN_COLOR_OVERRIDES of src/highlight.ts.
-theme.tokenColors.find((rule: { name?: string }) => rule.name === "Comment").settings.foreground = "#828c9c";
+theme.tokenColors.find((rule: { name?: string }) => rule.name === "Comment").settings.foreground = "#8c97aa";
 // One Monokai doesn't set this.  shiki and VS Code then use #bbbbbb for a
 // dark theme; irosashi uses #000000.
 theme.colors["editor.foreground"] ??= "#bbbbbb";

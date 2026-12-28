@@ -314,7 +314,7 @@ Independent, upstreamable on its own (closes jonas/tig#227). No syntax code yet.
 - **Comments are lifted off theme fidelity too.** One Monokai's comment
   foreground (`#676f7d`) is tuned for its own `#282c34` editor background; over
   the row tints above it reads as barely-there, so the filter brightens it to
-  `#828c9c` (`TOKEN_COLOR_OVERRIDES` in `src/highlight.ts`). The vendored theme
+  `#8c97aa` (`TOKEN_COLOR_OVERRIDES` in `src/highlight.ts`). The vendored theme
   JSON itself stays a verbatim upstream copy.
 - **Wrapping was excluded from v1.** It has been done since, in `src/wrap.c`:
   highlighted lines wrap like any other, and a cell is split where its line

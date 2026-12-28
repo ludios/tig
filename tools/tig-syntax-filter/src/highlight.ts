@@ -31,12 +31,12 @@ const logger = getLogger(["tig-syntax", "highlight"]);
  * deviations live here, where they are visible and reviewable.
  *
  * Comment: upstream's #676f7d is a dim gray-blue tuned for the theme's own
- * editor background.  tig draws code over its diff row tints instead, which
- * sit lighter than that background, so comments lose too much contrast; this
- * lifts them ~25% while keeping the hue.
+ * editor background.  tig draws code over its diff row tints instead, where
+ * that gray is hard to read; this one is ~36% brighter in the same hue, for a
+ * contrast ratio of at least 4.5 on the tints of contrib/tig-syntax.tigrc.
  */
-const TOKEN_COLOR_OVERRIDES: Record<string, string> = {
-	Comment: "#828c9c",
+export const TOKEN_COLOR_OVERRIDES: Record<string, string> = {
+	Comment: "#8c97aa",
 };
 
 /** Lines at least this long, in UTF-16 code units (JavaScript string
