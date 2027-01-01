@@ -615,7 +615,9 @@ status_update_file(struct status *status, enum line_type type)
 	bool result;
 
 	if (status_is_untracked_dir(status, type)) {
-		const char *add_argv[] = { "git", "add", "--", name, NULL };
+		const char *add_argv[] = {
+			"git", "--literal-pathspecs", "add", "--", name, NULL
+		};
 
 		return io_run_bg(add_argv, repo.exec_dir);
 	}

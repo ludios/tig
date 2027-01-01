@@ -1,0 +1,30 @@
+#!/bin/sh
+
+# The name of an untracked directory isn't used as a pathspec, in which a
+# leading ":!" would mean all files except those in the directory.
+
+. libtest.sh
+. libgit.sh
+
+tigrc <<EOF
+set status-show-untracked-dirs = no
+EOF
+
+git_init
+in_work_dir git_add tracked "one"
+in_work_dir git_commit -m "Initial commit"
+in_work_dir mkdir ':!dir'
+in_work_dir touch ':!dir/file'
+(cd "$work_dir" && echo two > tracked)
+
+steps '
+	:/Untracked
+	:status-update
+'
+
+test_tig status
+
+in_work_dir git diff --cached --name-only > staged
+assert_equals 'staged' strict <<EOF
+:!dir/file
+EOF
