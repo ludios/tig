@@ -1,0 +1,82 @@
+#!/bin/sh
+
+# Staging all untracked files leaves nested repositories alone, and one
+# directory that git can't add doesn't keep the other entries from being staged.
+
+. libtest.sh
+. libgit.sh
+
+git_init
+in_work_dir git init -q empty-repo
+git_init "$work_dir/repo"
+(cd "$work_dir/repo" && git_add file "file" && git_commit -m "Initial commit")
+in_work_dir touch standalone
+
+steps '
+	:/Untracked
+	:status-update
+'
+
+test_tig status
+
+in_work_dir git ls-files > default.staged
+assert_equals 'default.staged' strict <<EOF
+standalone
+EOF
+
+tigrc <<EOF
+set status-show-untracked-dirs = no
+EOF
+
+# git add fails for "broken", because the repository in it has no commit.
+in_work_dir mkdir a-dir broken z-dir
+in_work_dir touch a-dir/file z-dir/file standalone-2
+in_work_dir git init -q broken/empty-repo
+
+steps '
+	:/Untracked
+	:status-update
+	:save-display collapsed.screen
+'
+
+test_tig status
+
+in_work_dir git ls-files > collapsed.staged
+assert_equals 'collapsed.staged' strict <<EOF
+a-dir/file
+standalone
+standalone-2
+z-dir/file
+EOF
+
+assert_equals 'collapsed.screen' <<EOF
+Initial commit
+Changes to be committed:
+A a-dir/file
+A standalone
+A standalone-2
+A z-dir/file
+Changes not staged for commit:
+  (no files)
+Untracked files:
+? broken/
+? empty-repo/
+? repo/
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[status] Press u to unstage 'z-dir/file' for commit                         100%
+EOF

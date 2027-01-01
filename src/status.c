@@ -591,6 +591,22 @@ status_is_untracked_dir(const struct status *status, enum line_type type)
 	return type == LINE_STAT_UNTRACKED && !suffixcmp(name, strlen(name), "/");
 }
 
+/*
+ * Whether `status`, an untracked directory, is a git repository of its own.
+ * git lists such a directory as one entry even if status-show-untracked-dirs
+ * is on, and `git add` stages it as a submodule.
+ */
+static bool
+status_is_nested_repo(const struct status *status)
+{
+	char dir[SIZEOF_STR];
+	char path[SIZEOF_STR];
+
+	return string_concat_path(dir, repo.exec_dir, status->new.name) &&
+	       string_concat_path(path, dir, ".git") &&
+	       access(path, F_OK) == 0;
+}
+
 bool
 status_update_file(struct status *status, enum line_type type)
 {
@@ -611,42 +627,43 @@ status_update_file(struct status *status, enum line_type type)
 	return io_done(&io) && result;
 }
 
+/*
+ * Stage or unstage all entries of a section of the status view, of which
+ * `line` is the first. Returns false if an entry couldn't be updated; the
+ * others may have been updated nevertheless.
+ */
 bool
 status_update_files(struct view *view, struct line *line)
 {
 	char buf[sizeof(view->ref)];
 	struct io io;
 	bool result = true;
+	bool dirs_result = true;
 	struct line *pos;
 	int files = 0;
 	int file, done;
 	int cursor_y = -1, cursor_x = -1;
 
-	/* Stage collapsed directories before opening the update-index batch. */
+	/* The update-index batch ignores directories, so stage the collapsed
+	 * ones before it. A nested repository is staged only if the user
+	 * selects its own line. */
 	for (pos = line; view_has_line(view, pos) && pos->data; pos++) {
-		if (status_is_untracked_dir(pos->data, pos->type)) {
-			if (!status_update_file(pos->data, pos->type))
-				return false;
-		} else {
-			files++;
+		files++;
+		if (status_is_untracked_dir(pos->data, pos->type) &&
+		    !status_is_nested_repo(pos->data) &&
+		    !status_update_file(pos->data, pos->type)) {
+			dirs_result = false;
 		}
 	}
-
-	if (!files)
-		return true;
 
 	if (!status_update_prepare(&io, line->type))
 		return false;
 
 	string_copy(buf, view->ref);
 	get_cursor_pos(cursor_y, cursor_x);
-	for (file = 0, done = 5; result && file < files; line++) {
-		int almost_done;
+	for (file = 0, done = 5; result && file < files; line++, file++) {
+		int almost_done = file * 100 / files;
 
-		if (status_is_untracked_dir(line->data, line->type))
-			continue;
-
-		almost_done = file * 100 / files;
 		if (almost_done > done && view_is_displayed(view)) {
 			done = almost_done;
 			string_format(view->ref, "updating file %d of %d (%d%% done)",
@@ -656,11 +673,10 @@ status_update_files(struct view *view, struct line *line)
 			doupdate();
 		}
 		result = status_update_write(&io, line->data, line->type);
-		file++;
 	}
 	string_copy(view->ref, buf);
 
-	return io_done(&io) && result;
+	return io_done(&io) && result && dirs_result;
 }
 
 static bool
@@ -677,6 +693,8 @@ status_update(struct view *view)
 		}
 
 		if (!status_update_files(view, line + 1)) {
+			/* Show the entries that were updated. */
+			refresh_view(view);
 			report("Failed to update file status");
 			return false;
 		}
