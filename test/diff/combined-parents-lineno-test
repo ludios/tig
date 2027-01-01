@@ -1,0 +1,88 @@
+#!/bin/sh
+
+# In a combined diff whose hunk starts at a different line in each parent, the
+# old line number is that of the first parent.
+
+. libtest.sh
+. libgit.sh
+
+git_init
+
+in_work_dir git_add f.txt "$(seq 1 20)"
+in_work_dir git_commit -m "Initial commit"
+in_work_dir git checkout -q -b side
+in_work_dir git_add f.txt "$(seq 1 20 | sed 's/^15$/side/')"
+in_work_dir git_commit -m "Change line 15"
+in_work_dir git checkout -q -
+in_work_dir git_add f.txt "$(seq -f 'top %g' 1 5; seq 1 20 | sed 's/^15$/main/')"
+in_work_dir git_commit -m "Add five lines at the top and change line 15"
+in_work_dir git merge -q --no-commit side > /dev/null || :
+in_work_dir git_add f.txt "$(seq -f 'top %g' 1 5; seq 1 20 | sed 's/^15$/merged/')"
+in_work_dir git_commit -m "Merge the side branch"
+
+steps '
+	:/[-] main
+	:exec !sh -c "echo main %(lineno_old) >> $HOME/lineno.log"
+	:/[+][+]merged
+	:exec !sh -c "echo merged %(lineno) >> $HOME/lineno.log"
+	:/[-] main
+	:view-blame
+	:save-display blame-old.screen
+'
+
+test_tig show HEAD
+
+in_work_dir git show --format= HEAD > merge.diff
+assert_equals 'merge.diff' <<EOF
+diff --cc f.txt
+index 4fe3d91,005ae43..4e00b4a
+--- a/f.txt
++++ b/f.txt
+@@@ -17,7 -12,7 +17,7 @@@ top
+  12
+  13
+  14
+- main
+ -side
+++merged
+  16
+  17
+  18
+EOF
+
+assert_equals 'lineno.log' <<EOF
+main 20
+merged 20
+EOF
+
+assert_equals 'blame-old.screen' <<EOF
+64aef03 Committer 2009-02-13 23:31 +0000   1x top 1
+64aef03 Committer 2009-02-13 23:31 +0000   2x top 2
+64aef03 Committer 2009-02-13 23:31 +0000   3x top 3
+64aef03 Committer 2009-02-13 23:31 +0000   4x top 4
+64aef03 Committer 2009-02-13 23:31 +0000   5x top 5
+52590be Committer 2009-02-13 23:31 +0000   6x 1
+52590be Committer 2009-02-13 23:31 +0000   7x 2
+52590be Committer 2009-02-13 23:31 +0000   8x 3
+52590be Committer 2009-02-13 23:31 +0000   9x 4
+52590be Committer 2009-02-13 23:31 +0000  10x 5
+52590be Committer 2009-02-13 23:31 +0000  11x 6
+52590be Committer 2009-02-13 23:31 +0000  12x 7
+52590be Committer 2009-02-13 23:31 +0000  13x 8
+52590be Committer 2009-02-13 23:31 +0000  14x 9
+52590be Committer 2009-02-13 23:31 +0000  15x 10
+52590be Committer 2009-02-13 23:31 +0000  16x 11
+52590be Committer 2009-02-13 23:31 +0000  17x 12
+52590be Committer 2009-02-13 23:31 +0000  18x 13
+52590be Committer 2009-02-13 23:31 +0000  19x 14
+64aef03 Committer 2009-02-13 23:31 +0000  20x main
+52590be Committer 2009-02-13 23:31 +0000  21x 16
+52590be Committer 2009-02-13 23:31 +0000  22x 17
+52590be Committer 2009-02-13 23:31 +0000  23x 18
+52590be Committer 2009-02-13 23:31 +0000  24x 19
+52590be Committer 2009-02-13 23:31 +0000  25x 20
+
+
+
+[blame] 64aef033fa021dc5a45a01e0f17fe62fe2af209a:f.txt - line 20 of 25      100%
+EOF

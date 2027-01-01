@@ -223,24 +223,42 @@ parse_ulong(const char **pos_ptr, unsigned long *value, char skip, bool optional
 	return true;
 }
 
+/*
+ * Parse `line`, such as "@@ -1,2 +1,3 @@", into `header`. In a combined diff,
+ * such as "@@@ -1,2 -4,2 +1,3 @@@", which has an old range for each parent,
+ * the old file is the first parent. Returns false if `line` isn't a chunk
+ * header.
+ */
 bool
 parse_chunk_header(struct chunk_header *header, const char *line)
 {
+	struct chunk_header_position other;
+
 	memset(header, 0, sizeof(*header));
 	header->new.lines = header->old.lines = 1;
 
 	if (!prefixcmp(line, "@@ -"))
 		line += STRING_SIZE("@@ -") - 1;
 	else if (!prefixcmp(line, "@@@") &&
-		 (line = strstr(line, " @@@")))
-		while (*line != '-')
-			line--;
+		 (line = strstr(line, " -")))
+		line++;
 	else
 		return false;
 
-	return  parse_ulong(&line, &header->old.position, '-', false) &&
-		parse_ulong(&line, &header->old.lines, ',', true) &&
-		parse_ulong(&line, &header->new.position, '+', false) &&
+	if (!parse_ulong(&line, &header->old.position, '-', false) ||
+	    !parse_ulong(&line, &header->old.lines, ',', true)) {
+		return false;
+	}
+
+	/* Skip the ranges of the other parents. */
+	while (*line == '-') {
+		if (!parse_ulong(&line, &other.position, '-', false) ||
+		    !parse_ulong(&line, &other.lines, ',', true)) {
+			return false;
+		}
+	}
+
+	return  parse_ulong(&line, &header->new.position, '+', false) &&
 		parse_ulong(&line, &header->new.lines, ',', true);
 }
 
