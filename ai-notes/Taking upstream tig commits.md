@@ -16,4 +16,6 @@ Changes on the fork, on top of the picks, where later upstream versions of the s
 
 - the order of `--not` in `filter_options` (4c68cbf8d806);
 - arguments that the stash view doesn't pass on (e7517d496d4e);
+- `status_update_files()` leaves nested repositories alone and goes on after a failure (060e8262822d), and its `git add` takes literal pathspecs (388b4ad7bbdd); both fix bugs in upstream's e8aefd91bd1c (#1464);
+- `parse_chunk_header()` reads the first parent's range of a combined diff (c2b9d6b9769b), which upstream's 8ace0f7e591b (#1463) needs for the line numbers it counts;
 - `argv_appendn()` folded into `argv_append()` (e5071de4bedc); upstream's diff.c still calls `argv_appendn()`.
